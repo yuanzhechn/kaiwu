@@ -42,6 +42,19 @@ class RewardProcess(RewardProcessBase):
             torch.clip(last_contact_time, max=0.5), dim=1
         )
 
+    def _reward_max_foot_air_time(self, threshold: float = 1.5):
+        """Directly penalize any foot staying airborne too long.
+
+        直接惩罚任何一只脚在空中停留过久（>1.5s），专治"一条腿不落地"。
+        """
+        sensor_cfg = self._get_foot_sensor_cfg()
+        contact_sensor = self.env.scene.sensors[sensor_cfg.name]
+        if not getattr(contact_sensor.cfg, "track_air_time", False):
+            return torch.zeros(self.env.num_envs, device=self.env.device)
+        air_time = contact_sensor.data.current_air_time[:, sensor_cfg.body_ids]
+        over = torch.clip(air_time - threshold, min=0.0)
+        return torch.sum(over, dim=1)
+
     def _reward_feet_slide(self):
         sensor_cfg = self._get_foot_sensor_cfg()
         asset_cfg = self._get_foot_asset_cfg()
@@ -78,6 +91,23 @@ class RewardProcess(RewardProcessBase):
     def _reward_forward_velocity(self):
         robot = self._get_robot_asset()
         return robot.data.root_lin_vel_b[:, 0]
+
+    def _reward_energy(self):
+        asset = self._get_robot_asset()
+        return torch.sum(torch.abs(asset.data.joint_torques * asset.data.joint_vel), dim=1)
+
+    def _reward_correct_base_height(self, target_height: float = 0.38):
+        asset = self._get_robot_asset()
+        return torch.square(asset.data.root_pos_w[:, 2] - target_height)
+
+    def _reward_hip_to_default(self):
+        asset = self._get_robot_asset()
+        num_joints = asset.data.joint_pos.shape[1]
+        leg_count = num_joints // 3
+        hip_indices = list(range(0, num_joints, 3))[:leg_count]
+        hip_pos = asset.data.joint_pos[:, hip_indices]
+        hip_default = asset.data.default_joint_pos[:, hip_indices]
+        return torch.sum(torch.square(hip_pos - hip_default), dim=1)
 
     def _reward_obstacle_evasion(
         self,

@@ -52,6 +52,10 @@ def build_monitor():
             .add_metric(metrics_name="reward_reach_goal",
                         expr="avg(reward_reach_goal{})")
             .end_panel()
+        .add_panel(name="步态对称惩罚", name_en="reward_air_time_variance_penalty", type="line")
+            .add_metric(metrics_name="reward_air_time_variance_penalty",
+                        expr="avg(reward_air_time_variance_penalty{})")
+            .end_panel()
         .add_panel(name="避障奖励", name_en="reward_obstacle_evasion", type="line")
             .add_metric(metrics_name="reward_obstacle_evasion",
                         expr="avg(reward_obstacle_evasion{})")

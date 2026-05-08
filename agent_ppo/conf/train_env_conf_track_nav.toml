@@ -123,24 +123,12 @@ target_height = 0.38
 [rewards.action_rate]
 weight = -0.01
 
-[rewards.action_smoothness]
-weight = -0.01
-
 # --- Negative: undesired contacts ---
 # --- 负向：碰撞 ---
 [rewards.undesired_contacts]
 weight = -5.0
 [rewards.undesired_contacts.params]
 threshold = 1
-
-# --- Negative: foot height regulation ---
-# --- 负向：脚部调节 ---
-[rewards.feet_height_body]
-weight = -0.05
-[rewards.feet_height_body.params]
-command_name = "base_velocity"
-target_height = -0.30
-tanh_mult = 2.0
 
 # --- Negative: hip joint returning to default ---
 # --- 负向：髋关节回默认 ---
@@ -171,31 +159,14 @@ command_name = "base_velocity"
 
 
 # =====================================================================
-# Navigation rewards
+# Navigation rewards (implemented in reward_process.py)
 # 导航奖励
 # =====================================================================
 
-# Main navigation: the only positive nav signal (clear ahead → towards goal; blocked → by clearance).
-# 主导航：唯一的正向导航信号（前方通 → 朝 goal；堵 → 按 clearance 走）
-[rewards.heuristic_navigation]
-weight = 8.0
-[rewards.heuristic_navigation.params]
-obstacle_threshold = -0.3
-
-# Dead-end escape: reward turning when blocked ahead with lateral clearance.
-# 死胡同转向：前方堵且左右有空间时奖励转向
-[rewards.deadend_escape]
-weight = 4.0
-[rewards.deadend_escape.params]
-obstacle_threshold = -0.3
-trapped_threshold = 0.3
-
-# Wall-proximity brake: penalize high forward speed near walls.
-# 近墙减速：前方有墙时惩罚高速前冲
-[rewards.wall_proximity_brake]
-weight = -3.0
-[rewards.wall_proximity_brake.params]
-obstacle_threshold = -0.3
+# Goal approach: dense reward for reducing distance to exit
+# 接近目标：距离减少的正向 dense 奖励
+[rewards.approach_goal]
+weight = 2.0
 
 # Reach-goal bonus (one-shot large reward when distance < threshold).
 # 到达目标奖励（距离 < threshold 一次性大奖）

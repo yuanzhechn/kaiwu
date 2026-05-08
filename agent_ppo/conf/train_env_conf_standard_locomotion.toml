@@ -1,6 +1,6 @@
 # =============================================================================
-# Standard Locomotion: 标准地形运动训练 — 高速步态版
-# 强制狗学会大步快走：拉高速度指令、缩短重采样、奖励前向速度
+# Standard Locomotion: 标准地形运动训练 — 高速对称步态版
+# 强制四条腿对称行走：方差惩罚不对称、降低抬腿阈值避免一只脚不落地
 # =============================================================================
 
 # === Basic Configuration ===
@@ -57,9 +57,7 @@ add_noise = true
 pos = [0.0, 0.0, 0.35]
 
 
-# === Velocity Commands: 强制高速 ===
-# ranges 直接拉到接近 limit，不给狗慢慢走的机会
-# 重采样间隔缩短，让狗频繁收到不同速度指令
+# === Velocity Commands: 高速指令 ===
 [commands]
 resampling_time = [5.0, 8.0]
 
@@ -75,10 +73,10 @@ ang_vel_yaw = [-1.0, 1.0]
 
 
 # =====================================================================
-# Reward: 速度主导，稳定性做护栏
+# Reward: 速度主导 + 对称性约束
 # =====================================================================
 
-# --- Positive: velocity tracking (加权重，速度优先) ---
+# --- Positive: velocity tracking ---
 [rewards.track_lin_vel_xy]
 weight = 1.5
 [rewards.track_lin_vel_xy.params]
@@ -91,18 +89,29 @@ weight = 0.75
 std = 0.25
 command_name = "base_velocity"
 
-# --- Dense forward speed: 只要往前走就给分 ---
+# --- Dense forward speed ---
 [rewards.forward_velocity]
 weight = 0.3
 
-# --- Feet air time: 鼓励大步幅 ---
+# --- Feet air time: 降低阈值避免"抬一条腿骗分" ---
+# threshold=0.1 意味着正常小跑(0.15-0.25s)就能加分，不需要刻意抬很久
 [rewards.feet_air_time]
-weight = 0.3
+weight = 0.15
 [rewards.feet_air_time.params]
 command_name = "base_velocity"
-threshold = 0.4
+threshold = 0.1
 
-# --- Negative: base stability (降权，不要过度束缚速度) ---
+# --- Gait symmetry: 四条腿腾空/着地时间方差大 → 重罚 ---
+[rewards.air_time_variance_penalty]
+weight = -0.8
+
+# --- Direct anti-lazy-leg: 任何一只脚离地超过1.5s直接扣分 ---
+[rewards.max_foot_air_time]
+weight = -1.0
+[rewards.max_foot_air_time.params]
+threshold = 1.5
+
+# --- Negative: base stability ---
 [rewards.lin_vel_z]
 weight = -1.0
 
@@ -132,6 +141,22 @@ threshold = 1
 # --- Anti-tipping ---
 [rewards.flat_orientation]
 weight = -1.0
+
+# --- Joint position: 静止/慢走时关节回默认姿态 ---
+# 防止某条腿关节永久偏离
+[rewards.joint_position_penalty]
+weight = -0.2
+[rewards.joint_position_penalty.params]
+stand_still_scale = 5.0
+velocity_threshold = 0.1
+
+# --- Feet slide: 防止脚底打滑 ---
+[rewards.feet_slide]
+weight = -0.05
+
+# --- Feet stumble: 防止脚碰台阶/墙壁 ---
+[rewards.feet_stumble]
+weight = -0.5
 
 # --- Reach goal (standard 模式下返回 0) ---
 [rewards.reach_goal]
