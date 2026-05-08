@@ -1,6 +1,6 @@
 # =============================================================================
-# Standard Locomotion: 标准地形运动训练 — 高速对称步态版
-# 强制四条腿对称行走：方差惩罚不对称、降低抬腿阈值避免一只脚不落地
+# Standard Locomotion: 标准地形运动训练 — 高速强制起步 + 对称步态版
+# 1.速度拉到上限 2.腿平均着地 3.命令频繁切换不给静止机会
 # =============================================================================
 
 # === Basic Configuration ===
@@ -57,9 +57,9 @@ add_noise = true
 pos = [0.0, 0.0, 0.35]
 
 
-# === Velocity Commands: 高速指令 ===
+# === Velocity Commands: 极速 + 3~5s频繁切换，不给静止机会 ===
 [commands]
-resampling_time = [5.0, 8.0]
+resampling_time = [3.0, 5.0]
 
 [commands.limit]
 lin_vel_x = [-2.0, 2.0]
@@ -67,49 +67,52 @@ lin_vel_y = [-1.5, 1.5]
 ang_vel_z = [-1.5, 1.5]
 
 [commands.ranges]
-lin_vel_x = [0.5, 1.5]
-lin_vel_y = [-0.5, 0.5]
+lin_vel_x = [0.8, 2.0]
+lin_vel_y = [-0.3, 0.3]
 ang_vel_yaw = [-1.0, 1.0]
 
 
 # =====================================================================
-# Reward: 速度主导 + 对称性约束
+# Reward: 速度压倒一切 + 四腿对称 + 不起步就扣死
 # =====================================================================
 
-# --- Positive: velocity tracking ---
+# --- Positive: velocity tracking (再加重，不跟命令就亏死) ---
 [rewards.track_lin_vel_xy]
-weight = 1.5
+weight = 2.0
 [rewards.track_lin_vel_xy.params]
-std = 0.25
+std = 0.2
 command_name = "base_velocity"
 
 [rewards.track_ang_vel_z]
-weight = 0.75
+weight = 1.0
 [rewards.track_ang_vel_z.params]
-std = 0.25
+std = 0.2
 command_name = "base_velocity"
 
-# --- Dense forward speed ---
+# --- Dense forward speed: 往前走就给分，不起步就亏 ---
 [rewards.forward_velocity]
-weight = 0.3
+weight = 0.5
 
-# --- Feet air time: 降低阈值避免"抬一条腿骗分" ---
-# threshold=0.1 意味着正常小跑(0.15-0.25s)就能加分，不需要刻意抬很久
+# --- Feet air time: 正常小跑就能加分 ---
 [rewards.feet_air_time]
 weight = 0.15
 [rewards.feet_air_time.params]
 command_name = "base_velocity"
 threshold = 0.1
 
-# --- Gait symmetry: 四条腿腾空/着地时间方差大 → 重罚 ---
+# --- Gait symmetry: 四腿方差大 → 重罚 ---
 [rewards.air_time_variance_penalty]
-weight = -0.8
-
-# --- Direct anti-lazy-leg: 任何一只脚离地超过1.5s直接扣分 ---
-[rewards.max_foot_air_time]
 weight = -1.0
+
+# --- Anti-lazy-leg: 任何一只脚离地超过1.0s直接扣分 ---
+[rewards.max_foot_air_time]
+weight = -2.0
 [rewards.max_foot_air_time.params]
-threshold = 1.5
+threshold = 1.0
+
+# --- Hip to default: 髋关节回默认，防止一条腿永久抬起 ---
+[rewards.hip_to_default]
+weight = -0.1
 
 # --- Negative: base stability ---
 [rewards.lin_vel_z]
@@ -142,19 +145,18 @@ threshold = 1
 [rewards.flat_orientation]
 weight = -1.0
 
-# --- Joint position: 静止/慢走时关节回默认姿态 ---
-# 防止某条腿关节永久偏离
+# --- Joint position: 关节回默认 ---
 [rewards.joint_position_penalty]
 weight = -0.2
 [rewards.joint_position_penalty.params]
 stand_still_scale = 5.0
 velocity_threshold = 0.1
 
-# --- Feet slide: 防止脚底打滑 ---
+# --- Feet slide: 防打滑 ---
 [rewards.feet_slide]
 weight = -0.05
 
-# --- Feet stumble: 防止脚碰台阶/墙壁 ---
+# --- Feet stumble: 防绊 ---
 [rewards.feet_stumble]
 weight = -0.5
 
