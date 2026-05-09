@@ -1,9 +1,7 @@
 # =============================================================================
-# Standard Locomotion: 标准地形运动训练 — 高速强制起步 + 对称步态版
-# 1.速度拉到上限 2.腿平均着地 3.命令频繁切换不给静止机会
+# Standard Locomotion: 反奖励黑客版 — 惩罚 vs 速度 平衡
 # =============================================================================
 
-# === Basic Configuration ===
 [env]
 num_envs = 2048
 episode_length_s = 25
@@ -11,8 +9,6 @@ episode_length_s = 25
 [env_conf]
 seed = 0
 
-
-# === Terrain Configuration ===
 [terrain]
 mode = "standard"
 num_rows = 10
@@ -23,21 +19,15 @@ max_init_terrain_level = 3
 
 [terrain.standard.pyramid_slope]
 proportion = 0.15
-
 [terrain.standard.pyramid_slope_inv]
 proportion = 0.2
-
 [terrain.standard.pyramid_stairs]
 proportion = 0.25
-
 [terrain.standard.pyramid_stairs_inv]
 proportion = 0.3
-
 [terrain.standard.maze]
 proportion = 0.1
 
-
-# === Domain Randomization ===
 [domain_rand]
 enable_domain_rand = true
 randomize_friction = true
@@ -46,18 +36,12 @@ push_robots = true
 push_interval_s = 15
 max_push_vel_xy = 0.5
 
-
-# === Observation Noise ===
 [noise]
 add_noise = true
 
-
-# === Initial State ===
 [init_state]
 pos = [0.0, 0.0, 0.35]
 
-
-# === Velocity Commands: 极速 + 3~5s频繁切换，不给静止机会 ===
 [commands]
 resampling_time = [2.0, 4.0]
 
@@ -67,16 +51,16 @@ lin_vel_y = [-1.5, 1.5]
 ang_vel_z = [-1.5, 1.5]
 
 [commands.ranges]
-lin_vel_x = [1.0, 2.0]
-lin_vel_y = [-0.3, 0.3]
-ang_vel_yaw = [-1.0, 1.0]
+lin_vel_x = [0.3, 0.6]
+lin_vel_y = [-0.2, 0.2]
+ang_vel_yaw = [-0.5, 0.5]
 
 
 # =====================================================================
-# Reward: 速度压倒一切 + 四腿对称 + 强制trot步态
+# Reward: 反奖励黑客 — 低速规范起步，curriculum 自动加速
 # =====================================================================
 
-# --- Positive: velocity tracking (再加重，不跟命令就亏死) ---
+# --- 主目标：速度跟踪 ---
 [rewards.track_lin_vel_xy]
 weight = 3.0
 [rewards.track_lin_vel_xy.params]
@@ -89,114 +73,121 @@ weight = 1.0
 std = 0.25
 command_name = "base_velocity"
 
-# --- Dense forward speed: 往前走就给分 ---
+# --- 密集前进信号 ---
 [rewards.forward_velocity]
 weight = 1.0
 
-# --- Tro gait: 惩罚bound步态（轻） ---
-[rewards.trot_gait]
-weight = -0.3
-
-# --- Feet air time: 鼓励大步幅 ---
-[rewards.feet_air_time]
-weight = 0.3
-[rewards.feet_air_time.params]
-command_name = "base_velocity"
-threshold = 0.1
-
-# --- Gait symmetry: 四腿方差大 → 罚 ---
+# --- 步态对称 ---
 [rewards.air_time_variance_penalty]
-weight = -0.5
+weight = -2.0
 
-# --- Anti-lazy-leg: 脚离地超1.0s扣 ---
+# --- 防惰性腿：阈值降到 0.5s，离地超 0.5s 立即扣 ---
 [rewards.max_foot_air_time]
-weight = -1.0
+weight = -2.0
 [rewards.max_foot_air_time.params]
-threshold = 1.0
+threshold = 0.5
 
-# --- Hip to default: 髋关节回默认 ---
-[rewards.hip_to_default]
-weight = -0.1
+# --- 左右对称：前后腿左右差异超 0.2s 扣分 ---
+[rewards.foot_symmetry]
+weight = -1.0
+[rewards.foot_symmetry.params]
+max_diff = 0.2
 
-# --- Negative: base stability ---
-[rewards.lin_vel_z]
+# --- trot 步态惩罚（3x）---
+[rewards.trot_gait]
 weight = -1.0
 
-[rewards.ang_vel_xy]
+# --- 髋关节回默认（2x）---
+[rewards.hip_to_default]
+weight = -0.2
+
+# --- 动作平滑惩罚（5x）：禁止抽搐动作 ---
+[rewards.action_rate]
 weight = -0.05
 
-# --- Negative: joint smoothness ---
+# --- 关节加速度惩罚（4x）：禁止高频抖腿 ---
 [rewards.joint_acc]
-weight = -2.5e-7
+weight = -1.0e-6
 
+# --- 关节力矩 ---
 [rewards.joint_torques]
 weight = -1e-4
 
+# --- 关节极限 ---
 [rewards.dof_pos_limits]
 weight = -0.5
 
-# --- Negative: action smoothness ---
-[rewards.action_rate]
-weight = -0.01
-
-# --- Energy: 力矩×角速度，Go2 默认 -2e-5 ---
+# --- 能耗（2.5x）---
 [rewards.energy]
-weight = -2e-5
+weight = -5e-5
 
-# --- Correct base height: 保持合理身高 ---
-[rewards.correct_base_height]
-weight = -0.5
-[rewards.correct_base_height.params]
-target_height = 0.38
-
-# --- Hip symmetry during forward: 直线前进时髋不对称扣分 ---
-[rewards.x_command_hip_regular]
-weight = -0.1
-
-# --- Negative: undesired contacts ---
+# --- 碰撞/非脚掌接触（4x）：身体蹭地严惩 ---
 [rewards.undesired_contacts]
-weight = -0.5
+weight = -2.0
 [rewards.undesired_contacts.params]
 threshold = 1
 
-# --- Anti-tipping ---
+# --- 防倾倒（2x）---
 [rewards.flat_orientation]
-weight = -1.0
+weight = -2.0
 
-# --- Joint position: 关节回默认 ---
+# --- 竖直跳动（2x）---
+[rewards.lin_vel_z]
+weight = -2.0
+
+# --- 滚动/俯仰角速度 ---
+[rewards.ang_vel_xy]
+weight = -0.05
+
+# --- 身高保持（2x）---
+[rewards.correct_base_height]
+weight = -1.0
+[rewards.correct_base_height.params]
+target_height = 0.38
+
+# --- 关节回默认 ---
 [rewards.joint_position_penalty]
 weight = -0.2
 [rewards.joint_position_penalty.params]
 stand_still_scale = 5.0
 velocity_threshold = 0.1
 
-# --- Feet regulation: 脚低时水平速度扣分，强制先抬脚再横移 (§3.23) ---
+# --- 脚部质量 ---
+[rewards.feet_air_time]
+weight = 0.3
+[rewards.feet_air_time.params]
+command_name = "base_velocity"
+threshold = 0.1
+
 [rewards.feet_regulation]
 weight = -0.05
 [rewards.feet_regulation.params]
 base_height_target = 0.38
 
-# --- Feet contact forces: 过大落脚冲击力扣分 (§3.21) ---
 [rewards.feet_contact_forces]
 weight = -0.01
 [rewards.feet_contact_forces.params]
 max_force = 147.0
 
-# --- Legs distance: 左右腿距过近扣分 ---
+[rewards.feet_slide]
+weight = -0.05
+
+[rewards.feet_stumble]
+weight = -0.1
+
 [rewards.legs_distance]
 weight = -0.1
 [rewards.legs_distance.params]
 min_distance = 0.1
 
-# --- Feet slide: 防打滑 ---
-[rewards.feet_slide]
-weight = -0.05
-
-# --- Feet stumble: 防绊 ---
-[rewards.feet_stumble]
+# --- 髋对称 ---
+[rewards.x_command_hip_regular]
 weight = -0.1
 
-# --- Reach goal (standard 模式下返回 0) ---
+# --- 到达目标 + 接近目标 ---
+[rewards.approach_goal]
+weight = 2.0
+
 [rewards.reach_goal]
 weight = 10.0
 [rewards.reach_goal.params]

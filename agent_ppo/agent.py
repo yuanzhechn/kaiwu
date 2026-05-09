@@ -102,6 +102,7 @@ class Agent(BaseAgent):
             learning_rate=stage.lr,
             num_mini_batches=stage.num_mini_batches,
             num_learning_epochs=stage.num_learning_epochs,
+            entropy_coef=stage.entropy_coef,
         )
 
     def exploit(self, list_obs_data):

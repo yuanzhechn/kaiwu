@@ -42,10 +42,11 @@ class RewardProcess(RewardProcessBase):
             torch.clip(last_contact_time, max=0.5), dim=1
         )
 
-    def _reward_max_foot_air_time(self, threshold: float = 1.5):
-        """Directly penalize any foot staying airborne too long.
+    def _reward_max_foot_air_time(self, threshold: float = 0.5):
+        """直接惩罚任何一只脚空中停留过久（>0.5s）。
 
-        直接惩罚任何一只脚在空中停留过久（>1.5s），专治"一条腿不落地"。
+        比 air_time_variance_penalty 更直接，因为 variance 的 clip(max=0.5) 会
+        掩盖懒腿的真实极端值。阈值降到 0.5s 让正常步态不受影响但懒腿立刻被罚。
         """
         sensor_cfg = self._get_foot_sensor_cfg()
         contact_sensor = self.env.scene.sensors[sensor_cfg.name]
@@ -54,6 +55,23 @@ class RewardProcess(RewardProcessBase):
         air_time = contact_sensor.data.current_air_time[:, sensor_cfg.body_ids]
         over = torch.clip(air_time - threshold, min=0.0)
         return torch.sum(over, dim=1)
+
+    def _reward_foot_symmetry(self, max_diff: float = 0.2):
+        """Penalize air-time asymmetry between left-right foot pairs.
+
+        惩罚前后腿左右足端腾空时间差异。body_ids: [FL, FR, RL, RR]。
+        左右差超过 max_diff 即扣分，专治单侧腿悬空不落地。
+        """
+        sensor_cfg = self._get_foot_sensor_cfg()
+        contact_sensor = self.env.scene.sensors[sensor_cfg.name]
+        if not getattr(contact_sensor.cfg, "track_air_time", False):
+            return torch.zeros(self.env.num_envs, device=self.env.device)
+        air_time = contact_sensor.data.current_air_time[:, sensor_cfg.body_ids]
+        front_diff = torch.abs(air_time[:, 0] - air_time[:, 1])
+        rear_diff = torch.abs(air_time[:, 2] - air_time[:, 3])
+        over_front = torch.clip(front_diff - max_diff, min=0.0)
+        over_rear = torch.clip(rear_diff - max_diff, min=0.0)
+        return over_front + over_rear
 
     def _reward_trot_gait(self):
         """Penalize bound gait (front feet together + back feet together).

@@ -56,6 +56,7 @@ class StageConfig:
     num_mini_batches = 4
     num_steps_per_env = 48
     min_normalized_std = [0.05, 0.02, 0.05] * 4
+    entropy_coef = 0.01
 
     # --- Saving
     # 保存 ---
@@ -96,6 +97,8 @@ class LocomotionConfig(StageConfig):
 
     name = "locomotion"
     task_type = "standard"
+    min_normalized_std = [0.02, 0.01, 0.02] * 4
+    entropy_coef = 0.002
 
 
 class Config:
