@@ -159,14 +159,19 @@ command_name = "base_velocity"
 
 
 # =====================================================================
-# Navigation rewards (implemented in reward_process.py)
+# Navigation rewards
 # 导航奖励
 # =====================================================================
+
+# Heading velocity: only reward speed toward goal, not blind speed
+# 方向性速度：只有朝向目标的速度分量才给分
+[rewards.heading_velocity]
+weight = 1.0
 
 # Goal approach: dense reward for reducing distance to exit
 # 接近目标：距离减少的正向 dense 奖励
 [rewards.approach_goal]
-weight = 2.0
+weight = 3.0
 
 # Reach-goal bonus (one-shot large reward when distance < threshold).
 # 到达目标奖励（距离 < threshold 一次性大奖）

@@ -284,6 +284,23 @@ class RewardProcess(RewardProcessBase):
         self.env._previous_goal_dist = current_dist.clone()
         return -delta_dist
 
+    def _reward_heading_velocity(self):
+        """Reward velocity projected toward the goal (not blind speed).
+
+        只在朝向目标方向的速度分量上给分，背向目标狂奔给负分。
+        标准模式下无 goal_positions 返回 0。
+        """
+        if not hasattr(self.env, "goal_positions") or self.env.goal_positions is None:
+            return torch.zeros(self.env.num_envs, device=self.env.device)
+        robot = self._get_robot_asset()
+        robot_vel = robot.data.root_lin_vel_w[:, :2]
+        robot_pos = robot.data.root_pos_w[:, :2]
+        goal_pos = self.env.goal_positions[:, :2]
+        direction = goal_pos - robot_pos
+        unit_dir = direction / (torch.norm(direction, dim=1, keepdim=True) + 1e-6)
+        projected_vel = torch.sum(robot_vel * unit_dir, dim=1)
+        return projected_vel
+
     def _reward_reach_goal(self, threshold: float = 0.6):
         if not hasattr(self.env, "goal_positions") or self.env.goal_positions is None:
             return torch.zeros(self.env.num_envs, device=self.env.device)
