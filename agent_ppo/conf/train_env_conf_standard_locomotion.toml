@@ -81,29 +81,21 @@ weight = 1.0
 [rewards.air_time_variance_penalty]
 weight = -2.0
 
-# --- 防惰性腿：阈值降到 0.5s，离地超 0.5s 立即扣 ---
+# --- 防惰性腿：阈值 0.5s，离地超 0.5s 立即扣 ---
 [rewards.max_foot_air_time]
-weight = -2.0
+weight = -3.0
 [rewards.max_foot_air_time.params]
 threshold = 0.5
 
 # --- 左右对称：前后腿左右差异超 0.2s 扣分 ---
 [rewards.foot_symmetry]
-weight = -1.0
+weight = -1.5
 [rewards.foot_symmetry.params]
 max_diff = 0.2
 
-# --- trot 步态惩罚（3x）---
-[rewards.trot_gait]
-weight = -1.0
-
-# --- 髋关节回默认（2x）---
-[rewards.hip_to_default]
-weight = -0.2
-
-# --- 动作平滑惩罚（5x）：禁止抽搐动作 ---
+# --- 动作平滑惩罚翻倍：禁止抽搐动作 ---
 [rewards.action_rate]
-weight = -0.05
+weight = -0.1
 
 # --- 关节加速度惩罚（4x）：禁止高频抖腿 ---
 [rewards.joint_acc]

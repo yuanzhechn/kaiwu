@@ -98,7 +98,7 @@ class LocomotionConfig(StageConfig):
     name = "locomotion"
     task_type = "standard"
     min_normalized_std = [0.02, 0.01, 0.02] * 4
-    entropy_coef = 0.002
+    entropy_coef = 0.005
 
 
 class Config:
