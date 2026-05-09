@@ -55,6 +55,24 @@ class RewardProcess(RewardProcessBase):
         over = torch.clip(air_time - threshold, min=0.0)
         return torch.sum(over, dim=1)
 
+    def _reward_trot_gait(self):
+        """Penalize bound gait (front feet together + back feet together).
+
+        惩罚前两腿同步、后两腿同步的 bound 步态，鼓励对角交叉 trot。
+        body_ids 顺序: [FL, FR, RL, RR]
+        """
+        sensor_cfg = self._get_foot_sensor_cfg()
+        contact_sensor = self.env.scene.sensors[sensor_cfg.name]
+        if not getattr(contact_sensor.cfg, "track_air_time", False):
+            return torch.zeros(self.env.num_envs, device=self.env.device)
+        air_time = contact_sensor.data.current_air_time[:, sensor_cfg.body_ids]
+        contact = (air_time == 0.0).float()
+        # Bound pattern: FL and FR share state, RL and RR share state
+        front_sync = contact[:, 0] * contact[:, 1] + (1 - contact[:, 0]) * (1 - contact[:, 1])
+        back_sync = contact[:, 2] * contact[:, 3] + (1 - contact[:, 2]) * (1 - contact[:, 3])
+        bound_score = front_sync * back_sync
+        return bound_score
+
     def _reward_feet_slide(self):
         sensor_cfg = self._get_foot_sensor_cfg()
         asset_cfg = self._get_foot_asset_cfg()

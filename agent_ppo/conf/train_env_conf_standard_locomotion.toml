@@ -19,7 +19,7 @@ num_rows = 10
 num_cols = 20
 difficulty_range = [0.0, 1.0]
 curriculum = true
-max_init_terrain_level = 5
+max_init_terrain_level = 3
 
 [terrain.standard.pyramid_slope]
 proportion = 0.15
@@ -59,7 +59,7 @@ pos = [0.0, 0.0, 0.35]
 
 # === Velocity Commands: 极速 + 3~5s频繁切换，不给静止机会 ===
 [commands]
-resampling_time = [3.0, 5.0]
+resampling_time = [2.0, 4.0]
 
 [commands.limit]
 lin_vel_x = [-2.0, 2.0]
@@ -67,50 +67,54 @@ lin_vel_y = [-1.5, 1.5]
 ang_vel_z = [-1.5, 1.5]
 
 [commands.ranges]
-lin_vel_x = [0.8, 2.0]
+lin_vel_x = [1.0, 2.0]
 lin_vel_y = [-0.3, 0.3]
 ang_vel_yaw = [-1.0, 1.0]
 
 
 # =====================================================================
-# Reward: 速度压倒一切 + 四腿对称 + 不起步就扣死
+# Reward: 速度压倒一切 + 四腿对称 + 强制trot步态
 # =====================================================================
 
 # --- Positive: velocity tracking (再加重，不跟命令就亏死) ---
 [rewards.track_lin_vel_xy]
-weight = 2.0
+weight = 3.0
 [rewards.track_lin_vel_xy.params]
-std = 0.2
+std = 0.25
 command_name = "base_velocity"
 
 [rewards.track_ang_vel_z]
 weight = 1.0
 [rewards.track_ang_vel_z.params]
-std = 0.2
+std = 0.25
 command_name = "base_velocity"
 
-# --- Dense forward speed: 往前走就给分，不起步就亏 ---
+# --- Dense forward speed: 往前走就给分 ---
 [rewards.forward_velocity]
-weight = 0.5
+weight = 1.0
 
-# --- Feet air time: 正常小跑就能加分 ---
+# --- Tro gait: 惩罚bound步态（轻） ---
+[rewards.trot_gait]
+weight = -0.3
+
+# --- Feet air time: 鼓励大步幅 ---
 [rewards.feet_air_time]
-weight = 0.15
+weight = 0.3
 [rewards.feet_air_time.params]
 command_name = "base_velocity"
 threshold = 0.1
 
-# --- Gait symmetry: 四腿方差大 → 重罚 ---
+# --- Gait symmetry: 四腿方差大 → 罚 ---
 [rewards.air_time_variance_penalty]
-weight = -1.0
+weight = -0.5
 
-# --- Anti-lazy-leg: 任何一只脚离地超过1.0s直接扣分 ---
+# --- Anti-lazy-leg: 脚离地超1.0s扣 ---
 [rewards.max_foot_air_time]
-weight = -2.0
+weight = -1.0
 [rewards.max_foot_air_time.params]
 threshold = 1.0
 
-# --- Hip to default: 髋关节回默认，防止一条腿永久抬起 ---
+# --- Hip to default: 髋关节回默认 ---
 [rewards.hip_to_default]
 weight = -0.1
 
@@ -129,7 +133,7 @@ weight = -2.5e-7
 weight = -1e-4
 
 [rewards.dof_pos_limits]
-weight = -1.0
+weight = -0.5
 
 # --- Negative: action smoothness ---
 [rewards.action_rate]
@@ -139,19 +143,19 @@ weight = -0.01
 [rewards.energy]
 weight = -2e-5
 
-# --- Correct base height: Go2 默认，保持合理身高 ---
+# --- Correct base height: 保持合理身高 ---
 [rewards.correct_base_height]
-weight = -1.0
+weight = -0.5
 [rewards.correct_base_height.params]
 target_height = 0.38
 
 # --- Hip symmetry during forward: 直线前进时髋不对称扣分 ---
 [rewards.x_command_hip_regular]
-weight = -0.3
+weight = -0.1
 
 # --- Negative: undesired contacts ---
 [rewards.undesired_contacts]
-weight = -1.0
+weight = -0.5
 [rewards.undesired_contacts.params]
 threshold = 1
 
@@ -178,9 +182,9 @@ weight = -0.01
 [rewards.feet_contact_forces.params]
 max_force = 147.0
 
-# --- Legs distance: 左右腿距过近扣分，防交叉腿 (§3.26) ---
+# --- Legs distance: 左右腿距过近扣分 ---
 [rewards.legs_distance]
-weight = -0.5
+weight = -0.1
 [rewards.legs_distance.params]
 min_distance = 0.1
 
@@ -190,7 +194,7 @@ weight = -0.05
 
 # --- Feet stumble: 防绊 ---
 [rewards.feet_stumble]
-weight = -0.5
+weight = -0.1
 
 # --- Reach goal (standard 模式下返回 0) ---
 [rewards.reach_goal]
