@@ -135,6 +135,20 @@ weight = -1.0
 [rewards.action_rate]
 weight = -0.01
 
+# --- Energy: 力矩×角速度，Go2 默认 -2e-5 ---
+[rewards.energy]
+weight = -2e-5
+
+# --- Correct base height: Go2 默认，保持合理身高 ---
+[rewards.correct_base_height]
+weight = -1.0
+[rewards.correct_base_height.params]
+target_height = 0.38
+
+# --- Hip symmetry during forward: 直线前进时髋不对称扣分 ---
+[rewards.x_command_hip_regular]
+weight = -0.3
+
 # --- Negative: undesired contacts ---
 [rewards.undesired_contacts]
 weight = -1.0
@@ -151,6 +165,24 @@ weight = -0.2
 [rewards.joint_position_penalty.params]
 stand_still_scale = 5.0
 velocity_threshold = 0.1
+
+# --- Feet regulation: 脚低时水平速度扣分，强制先抬脚再横移 (§3.23) ---
+[rewards.feet_regulation]
+weight = -0.05
+[rewards.feet_regulation.params]
+base_height_target = 0.38
+
+# --- Feet contact forces: 过大落脚冲击力扣分 (§3.21) ---
+[rewards.feet_contact_forces]
+weight = -0.01
+[rewards.feet_contact_forces.params]
+max_force = 147.0
+
+# --- Legs distance: 左右腿距过近扣分，防交叉腿 (§3.26) ---
+[rewards.legs_distance]
+weight = -0.5
+[rewards.legs_distance.params]
+min_distance = 0.1
 
 # --- Feet slide: 防打滑 ---
 [rewards.feet_slide]

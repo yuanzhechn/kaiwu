@@ -92,9 +92,41 @@ class RewardProcess(RewardProcessBase):
         robot = self._get_robot_asset()
         return robot.data.root_lin_vel_b[:, 0]
 
+    def _reward_x_command_hip_regular(self):
+        """Penalize asymmetric hip joints during forward movement.
+
+        直线前进时惩罚左右髋关节不对称——专治前进时一侧翘腿。
+        """
+        asset = self._get_robot_asset()
+        cmd = self.env.command_manager.get_command("base_velocity")
+
+        command_x = cmd[:, 0]
+        command_norm = torch.norm(cmd[:, :3], dim=1)
+        x_command_ratio = torch.abs(command_x) / (command_norm + 1e-6)
+
+        num_joints = asset.data.joint_pos.shape[1]
+        leg_count = num_joints // 3
+        hip_indices = list(range(0, num_joints, 3))[:leg_count]
+        hip_pos = asset.data.joint_pos[:, hip_indices]
+
+        penalty_raw = (
+            torch.abs(hip_pos[:, 0] + hip_pos[:, 1])
+            + torch.abs(hip_pos[:, 2] + hip_pos[:, 3])
+        )
+
+        return penalty_raw * x_command_ratio
+
     def _reward_energy(self):
         asset = self._get_robot_asset()
-        return torch.sum(torch.abs(asset.data.joint_torques * asset.data.joint_vel), dim=1)
+        data = asset.data
+        torque = getattr(data, "applied_torque", None)
+        if torque is None:
+            torque = getattr(data, "torque", None)
+        if torque is None:
+            torque = getattr(data, "joint_effort", None)
+        if torque is None:
+            return torch.zeros(self.env.num_envs, device=self.env.device)
+        return torch.sum(torch.abs(torque * data.joint_vel), dim=1)
 
     def _reward_correct_base_height(self, target_height: float = 0.38):
         asset = self._get_robot_asset()
@@ -108,6 +140,60 @@ class RewardProcess(RewardProcessBase):
         hip_pos = asset.data.joint_pos[:, hip_indices]
         hip_default = asset.data.default_joint_pos[:, hip_indices]
         return torch.sum(torch.square(hip_pos - hip_default), dim=1)
+
+    def _reward_feet_regulation(self, base_height_target: float = 0.38):
+        """Penalize foot horizontal velocity when foot is low to ground.
+
+        文档 §3.23：脚越低、水平速度越大，惩罚越强。鼓励先抬脚再横移。
+        """
+        asset_cfg = self._get_foot_asset_cfg()
+        asset = self.env.scene[asset_cfg.name]
+        robot = self._get_robot_asset()
+
+        feet_vel_xy = asset.data.body_lin_vel_w[:, asset_cfg.body_ids, :2]
+        feet_speed_sq = torch.sum(torch.square(feet_vel_xy), dim=-1)
+
+        root_z = robot.data.root_pos_w[:, 2:3]
+        ground_z = root_z - base_height_target
+        foot_z = asset.data.body_pos_w[:, asset_cfg.body_ids, 2]
+        feet_height = torch.clip(foot_z - ground_z, min=0.0)
+
+        decay = torch.exp(-feet_height / (0.025 * base_height_target))
+        return torch.sum(feet_speed_sq * decay, dim=1)
+
+    def _reward_feet_contact_forces(self, max_force: float = 147.0):
+        """Penalize excessive foot contact forces (文档 §3.21).
+
+        Go2 默认 max_contact_force=147，约 15kg 机身重量 × g。
+        """
+        sensor_cfg = self._get_foot_sensor_cfg()
+        contact_sensor = self.env.scene.sensors[sensor_cfg.name]
+        if not hasattr(contact_sensor.data, "net_forces_w"):
+            return torch.zeros(self.env.num_envs, device=self.env.device)
+        forces = torch.norm(contact_sensor.data.net_forces_w[:, sensor_cfg.body_ids, :], dim=-1)
+        over = torch.clip(forces - max_force, min=0.0)
+        return torch.sum(over, dim=1)
+
+    def _reward_legs_distance(self, min_distance: float = 0.1):
+        """Penalize legs too close laterally (文档 §3.26).
+
+        Go2 默认 min_legs_distance=0.1。
+        """
+        asset_cfg = self._get_foot_asset_cfg()
+        asset = self.env.scene[asset_cfg.name]
+        robot = self._get_robot_asset()
+
+        foot_pos_w = asset.data.body_pos_w[:, asset_cfg.body_ids, :2]
+        root_pos = robot.data.root_pos_w[:, :2]
+        foot_pos_b = foot_pos_w - root_pos.unsqueeze(1)
+
+        front_dy = torch.abs(foot_pos_b[:, 0, 1] - foot_pos_b[:, 1, 1])
+        rear_dy = torch.abs(foot_pos_b[:, 2, 1] - foot_pos_b[:, 3, 1])
+
+        penalty_front = torch.clip(min_distance - front_dy, min=0.0) ** 2
+        penalty_rear = torch.clip(min_distance - rear_dy, min=0.0) ** 2
+
+        return penalty_front + penalty_rear
 
     def _reward_obstacle_evasion(
         self,
