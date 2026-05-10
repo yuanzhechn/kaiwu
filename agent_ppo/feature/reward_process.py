@@ -179,8 +179,13 @@ class RewardProcess(RewardProcessBase):
         return torch.sum(torch.abs(torque * data.joint_vel), dim=1)
 
     def _reward_correct_base_height(self, target_height: float = 0.38):
+        """Only penalize when base is below target (too low).
+
+        只罚蹲太低，不罚站太高。楼梯需要撑高身体，高于 0.38m 不扣分。
+        """
         asset = self._get_robot_asset()
-        return torch.square(asset.data.root_pos_w[:, 2] - target_height)
+        below = torch.clip(target_height - asset.data.root_pos_w[:, 2], min=0.0)
+        return torch.square(below)
 
     def _reward_hip_to_default(self):
         asset = self._get_robot_asset()

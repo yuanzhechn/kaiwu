@@ -46,9 +46,9 @@ pos = [0.0, 0.0, 0.35]
 resampling_time = [2.0, 4.0]
 
 [commands.limit]
-lin_vel_x = [-2.0, 2.0]
-lin_vel_y = [-1.5, 1.5]
-ang_vel_z = [-1.5, 1.5]
+lin_vel_x = [0.0, 1.0]
+lin_vel_y = [-0.5, 0.5]
+ang_vel_z = [-1.0, 1.0]
 
 [commands.ranges]
 lin_vel_x = [0.3, 0.6]
@@ -81,23 +81,23 @@ weight = 1.0
 [rewards.air_time_variance_penalty]
 weight = -2.0
 
-# --- 防惰性腿：阈值 0.5s，离地超 0.5s 立即扣 ---
+# --- 防惰性腿：离地超 1.0s 扣（楼梯需要长腾空）---
 [rewards.max_foot_air_time]
-weight = -3.0
+weight = -2.0
 [rewards.max_foot_air_time.params]
-threshold = 0.5
+threshold = 1.0
 
-# --- 左右对称：前后腿左右差异超 0.2s 扣分 ---
+# --- 左右对称 ---
 [rewards.foot_symmetry]
-weight = -1.5
+weight = -1.0
 [rewards.foot_symmetry.params]
-max_diff = 0.2
+max_diff = 0.3
 
-# --- 动作平滑惩罚翻倍：禁止抽搐动作 ---
+# --- 动作平滑：不能太紧，楼梯需要快速抬腿 ---
 [rewards.action_rate]
-weight = -0.1
+weight = -0.05
 
-# --- 关节加速度惩罚（4x）：禁止高频抖腿 ---
+# --- 关节加速度：适度放松，爬楼梯需要快速蹬腿 ---
 [rewards.joint_acc]
 weight = -1.0e-6
 
@@ -105,15 +105,23 @@ weight = -1.0e-6
 [rewards.joint_torques]
 weight = -1e-4
 
-# --- 关节极限 ---
+# --- 关节极限：适度放松，楼梯需要膝盖大幅弯曲 ---
 [rewards.dof_pos_limits]
-weight = -0.5
+weight = -0.3
 
 # --- 能耗（2.5x）---
 [rewards.energy]
 weight = -5e-5
 
-# --- 碰撞/非脚掌接触（4x）：身体蹭地严惩 ---
+# --- trot 步态 ---
+[rewards.trot_gait]
+weight = -1.0
+
+# --- 髋关节回默认（放轻，楼梯需要屈髋）---
+[rewards.hip_to_default]
+weight = -0.05
+
+# --- 碰撞/非脚掌接触：身体蹭地严惩 ---
 [rewards.undesired_contacts]
 weight = -2.0
 [rewards.undesired_contacts.params]
@@ -125,34 +133,32 @@ weight = -2.0
 
 # --- 竖直跳动（2x）---
 [rewards.lin_vel_z]
-weight = -2.0
+weight = -0.5
 
-# --- 滚动/俯仰角速度 ---
 [rewards.ang_vel_xy]
 weight = -0.05
 
-# --- 身高保持（2x）---
+# --- 防蹲太低（不罚站高，楼梯需要撑身体）---
 [rewards.correct_base_height]
-weight = -1.0
+weight = -0.5
 [rewards.correct_base_height.params]
-target_height = 0.38
+target_height = 0.40
 
-# --- 关节回默认 ---
 [rewards.joint_position_penalty]
-weight = -0.2
+weight = -0.05
 [rewards.joint_position_penalty.params]
 stand_still_scale = 5.0
 velocity_threshold = 0.1
 
 # --- 脚部质量 ---
 [rewards.feet_air_time]
-weight = 0.3
+weight = 0.5
 [rewards.feet_air_time.params]
 command_name = "base_velocity"
 threshold = 0.1
 
 [rewards.feet_regulation]
-weight = -0.05
+weight = -0.02
 [rewards.feet_regulation.params]
 base_height_target = 0.38
 
