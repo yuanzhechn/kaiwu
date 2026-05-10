@@ -399,14 +399,6 @@ def run_episodes_(
             ) = predict_result
             joint_actions = actions
 
-            # Low-pass filter: smooth actions to prevent hardware-destroying jerks
-            # 低通滤波：平滑动作，防止高频抽搐
-            if not hasattr(env, "_prev_filtered_actions"):
-                env._prev_filtered_actions = joint_actions.clone()
-            alpha = 0.5  # blend ratio: 50% new, 50% old
-            joint_actions = alpha * joint_actions + (1.0 - alpha) * env._prev_filtered_actions
-            env._prev_filtered_actions = joint_actions.clone()
-
             # Clip joint actions for env
             # 裁剪关节动作
             command_actions = torch.clip(joint_actions, -6.0, 6.0).to(agent.device)

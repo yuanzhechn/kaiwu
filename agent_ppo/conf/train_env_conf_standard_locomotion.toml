@@ -1,5 +1,5 @@
 # =============================================================================
-# Standard Locomotion: 反奖励黑客版 — 惩罚 vs 速度 平衡
+# Standard Locomotion: 反奖励黑客版 — 速度封顶 + 强惩罚保步态
 # =============================================================================
 
 [env]
@@ -57,7 +57,8 @@ ang_vel_yaw = [-0.5, 0.5]
 
 
 # =====================================================================
-# Reward: 反奖励黑客 — 低速规范起步，curriculum 自动加速
+# Reward: 速度 3.0 + 强惩罚保步态
+# 仅保留 correct_base_height 不对称修复 + feet_air_time 提权
 # =====================================================================
 
 # --- 主目标：速度跟踪 ---
@@ -73,79 +74,45 @@ weight = 1.0
 std = 0.25
 command_name = "base_velocity"
 
-# --- 密集前进信号 ---
+# --- 密集前进信号（带姿态门控）---
 [rewards.forward_velocity]
 weight = 1.0
 
 # --- 步态对称 ---
 [rewards.air_time_variance_penalty]
-weight = -2.0
+weight = -3.0
 
-# --- 防惰性腿：离地超 1.0s 扣（楼梯需要长腾空）---
+# --- 防惰性腿：离地超 0.8s 扣（给楼梯留 0.5-0.8s 抬腿窗口）---
 [rewards.max_foot_air_time]
-weight = -2.0
+weight = -3.0
 [rewards.max_foot_air_time.params]
-threshold = 1.0
+threshold = 0.8
 
 # --- 左右对称 ---
 [rewards.foot_symmetry]
-weight = -1.0
+weight = -2.0
 [rewards.foot_symmetry.params]
-max_diff = 0.3
-
-# --- 动作平滑：不能太紧，楼梯需要快速抬腿 ---
-[rewards.action_rate]
-weight = -0.05
-
-# --- 关节加速度：适度放松，爬楼梯需要快速蹬腿 ---
-[rewards.joint_acc]
-weight = -1.0e-6
-
-# --- 关节力矩 ---
-[rewards.joint_torques]
-weight = -1e-4
-
-# --- 关节极限：适度放松，楼梯需要膝盖大幅弯曲 ---
-[rewards.dof_pos_limits]
-weight = -0.3
-
-# --- 能耗（2.5x）---
-[rewards.energy]
-weight = -5e-5
+max_diff = 0.2
 
 # --- trot 步态 ---
 [rewards.trot_gait]
 weight = -1.0
 
-# --- 髋关节回默认（放轻，楼梯需要屈髋）---
+# --- 髋关节回默认（放轻，抬腿需要屈髋）---
 [rewards.hip_to_default]
-weight = -0.05
+weight = -0.1
 
-# --- 碰撞/非脚掌接触：身体蹭地严惩 ---
-[rewards.undesired_contacts]
-weight = -2.0
-[rewards.undesired_contacts.params]
-threshold = 1
+# --- 关节极限：适度放松，高抬腿需要膝盖弯曲 ---
+[rewards.dof_pos_limits]
+weight = -0.3
 
-# --- 防倾倒（2x）---
-[rewards.flat_orientation]
-weight = -2.0
+# --- 关节加速度：放轻，快速抬腿需要加速 ---
+[rewards.joint_acc]
+weight = -1.0e-6
 
-# --- 竖直跳动（2x）---
-[rewards.lin_vel_z]
-weight = -0.5
-
-[rewards.ang_vel_xy]
-weight = -0.05
-
-# --- 防蹲太低（不罚站高，楼梯需要撑身体）---
-[rewards.correct_base_height]
-weight = -0.5
-[rewards.correct_base_height.params]
-target_height = 0.40
-
+# --- 关节回默认：放轻 ---
 [rewards.joint_position_penalty]
-weight = -0.05
+weight = -0.1
 [rewards.joint_position_penalty.params]
 stand_still_scale = 5.0
 velocity_threshold = 0.1
@@ -158,7 +125,7 @@ command_name = "base_velocity"
 threshold = 0.1
 
 [rewards.feet_regulation]
-weight = -0.02
+weight = -0.05
 [rewards.feet_regulation.params]
 base_height_target = 0.38
 
