@@ -103,6 +103,8 @@ class Agent(BaseAgent):
             num_mini_batches=stage.num_mini_batches,
             num_learning_epochs=stage.num_learning_epochs,
             entropy_coef=stage.entropy_coef,
+            schedule=stage.schedule,
+            lr_warmup_steps=stage.lr_warmup_steps,
         )
 
     def exploit(self, list_obs_data):

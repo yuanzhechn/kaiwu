@@ -3,7 +3,7 @@
 # =============================================================================
 
 [env]
-num_envs = 2048
+num_envs = 4096
 episode_length_s = 25
 
 [env_conf]
@@ -12,7 +12,7 @@ seed = 0
 [terrain]
 mode = "standard"
 num_rows = 10
-num_cols = 20
+num_cols = 40
 difficulty_range = [0.0, 1.0]
 curriculum = true
 max_init_terrain_level = 0
@@ -22,9 +22,9 @@ proportion = 0.10
 [terrain.standard.pyramid_slope_inv]
 proportion = 0.10
 [terrain.standard.pyramid_stairs]
-proportion = 0.40
+proportion = 0.35
 [terrain.standard.pyramid_stairs_inv]
-proportion = 0.39
+proportion = 0.44
 [terrain.standard.maze]
 proportion = 0.01
 
@@ -78,7 +78,7 @@ weight = -3.0
 [rewards.max_foot_air_time]
 weight = -3.0
 [rewards.max_foot_air_time.params]
-threshold = 1.2
+threshold = 1.8
 
 [rewards.foot_symmetry]
 weight = -2.0
@@ -89,19 +89,19 @@ max_diff = 0.2
 weight = -1.0
 
 [rewards.hip_to_default]
-weight = -0.1
+weight = -0.05
 
 [rewards.dof_pos_limits]
-weight = -0.3
+weight = -0.2
 
 [rewards.action_rate]
-weight = -0.2
+weight = -0.1
 
 [rewards.joint_acc]
 weight = -5.0e-6
 
 [rewards.joint_position_penalty]
-weight = -0.1
+weight = -0.05
 [rewards.joint_position_penalty.params]
 stand_still_scale = 5.0
 velocity_threshold = 0.1
@@ -132,10 +132,10 @@ weight = -0.5
 target_height = 0.38
 
 [rewards.feet_air_time]
-weight = 1.0
+weight = 2.5
 [rewards.feet_air_time.params]
 command_name = "base_velocity"
-threshold = 0.1
+threshold = 0.05
 
 [rewards.feet_regulation]
 weight = -0.05

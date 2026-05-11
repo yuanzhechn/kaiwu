@@ -57,6 +57,8 @@ class StageConfig:
     num_steps_per_env = 48
     min_normalized_std = [0.05, 0.02, 0.05] * 4
     entropy_coef = 0.01
+    lr_warmup_steps = 0
+    schedule = "adaptive"
 
     # --- Saving
     # 保存 ---
@@ -97,8 +99,13 @@ class LocomotionConfig(StageConfig):
 
     name = "locomotion"
     task_type = "standard"
+    num_steps_per_env = 144
+    num_mini_batches = 8
+    num_learning_epochs = 12
     min_normalized_std = [0.04, 0.03, 0.04] * 4
     entropy_coef = 0.005
+    lr_warmup_steps = 200
+    schedule = "fixed"
 
 
 class Config:
