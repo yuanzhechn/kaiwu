@@ -127,16 +127,17 @@ class RewardProcess(RewardProcessBase):
     def _reward_forward_velocity(self):
         """Forward velocity gated by posture quality.
 
-        前进速度乘以姿态质量因子。姿态不好时速度奖励大打折扣，
-        狗必须"站好"才能拿到速度分，三脚跳拿不到。
+        前进速度乘以姿态质量因子。放宽身体倾斜容忍度，
+        允许抬前腿时轻微侧倾而不被过度扣分。
         """
         robot = self._get_robot_asset()
         vel = robot.data.root_lin_vel_b[:, 0]
 
         gravity_xy = torch.norm(robot.data.projected_gravity_b[:, :2], dim=1)
-        posture_quality = torch.exp(-gravity_xy / 0.1)
+        posture_quality = torch.exp(-gravity_xy / 0.15)
 
-        height_err = torch.abs(robot.data.root_pos_w[:, 2] - 0.38)
+        target = getattr(self, '_base_height_target', 0.38)
+        height_err = torch.abs(robot.data.root_pos_w[:, 2] - target)
         height_quality = torch.exp(-height_err / 0.05)
 
         quality = posture_quality * height_quality

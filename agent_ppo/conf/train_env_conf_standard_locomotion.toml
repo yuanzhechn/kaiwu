@@ -18,15 +18,15 @@ curriculum = true
 max_init_terrain_level = 0
 
 [terrain.standard.pyramid_slope]
-proportion = 0.10
+proportion = 0.20
 [terrain.standard.pyramid_slope_inv]
-proportion = 0.10
+proportion = 0.20
 [terrain.standard.pyramid_stairs]
-proportion = 0.40
+proportion = 0.25
 [terrain.standard.pyramid_stairs_inv]
-proportion = 0.39
+proportion = 0.30
 [terrain.standard.maze]
-proportion = 0.01
+proportion = 0.05
 
 [domain_rand]
 enable_domain_rand = true
@@ -72,67 +72,84 @@ command_name = "base_velocity"
 [rewards.forward_velocity]
 weight = 1.0
 
+# --- 步态对称 ---
 [rewards.air_time_variance_penalty]
 weight = -3.0
 
+# --- 防惰性腿 ---
 [rewards.max_foot_air_time]
 weight = -3.0
 [rewards.max_foot_air_time.params]
-threshold = 1.2
+threshold = 1.5
 
+# --- 左右对称 ---
 [rewards.foot_symmetry]
 weight = -2.0
 [rewards.foot_symmetry.params]
 max_diff = 0.2
 
+# --- trot 步态 ---
 [rewards.trot_gait]
 weight = -1.0
 
+# --- 髋关节（放轻，抬前腿需要屈髋）---
 [rewards.hip_to_default]
-weight = -0.1
+weight = -0.05
 
+# --- 关节极限 ---
 [rewards.dof_pos_limits]
 weight = -0.3
 
+# --- 动作平滑（放轻，快速抬腿不受锁）---
 [rewards.action_rate]
-weight = -0.2
+weight = -0.15
 
+# --- 关节加速度 ---
 [rewards.joint_acc]
 weight = -5.0e-6
 
+# --- 关节回默认 ---
 [rewards.joint_position_penalty]
 weight = -0.1
 [rewards.joint_position_penalty.params]
 stand_still_scale = 5.0
 velocity_threshold = 0.1
 
+# --- 关节力矩 ---
 [rewards.joint_torques]
 weight = -1e-4
 
+# --- 能耗 ---
 [rewards.energy]
 weight = -5e-5
 
+# --- 碰撞 ---
 [rewards.undesired_contacts]
 weight = -1.0
 [rewards.undesired_contacts.params]
 threshold = 2
 
+# --- 防倾倒（楼梯需要身体倾斜）---
 [rewards.flat_orientation]
 weight = -1.0
 
+# --- 竖直跳动（上下楼梯有竖直速度）---
 [rewards.lin_vel_z]
 weight = -0.5
 
+# --- 滚动/俯仰角速度 ---
 [rewards.ang_vel_xy]
 weight = -0.05
 
+# --- 身高保持（只罚蹲低）---
 [rewards.correct_base_height]
 weight = -0.5
 [rewards.correct_base_height.params]
 target_height = 0.38
 
+# --- 抬腿奖励（强，前腿上去就成功一半）---
 [rewards.feet_air_time]
-weight = 1.0
+weight = 2.0
 [rewards.feet_air_time.params]
 command_name = "base_velocity"
 threshold = 0.1
