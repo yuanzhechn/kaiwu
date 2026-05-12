@@ -45,6 +45,7 @@ class AlgorithmPPO:
         num_learning_epochs: int = 5,
         desired_kl: float = 0.01,
         schedule: str = "adaptive",
+        lr_warmup_steps: int = 0,
         **kwargs,
     ):
         """
@@ -103,6 +104,8 @@ class AlgorithmPPO:
         self.value_loss_coef = value_loss_coef
         self.entropy_coef = entropy_coef
         self.learning_rate = learning_rate
+        self.initial_lr = learning_rate
+        self.lr_warmup_steps = lr_warmup_steps
         self.max_grad_norm = max_grad_norm
         self.use_clipped_value_loss = use_clipped_value_loss
         self.normalize_value_loss = normalize_value_loss
@@ -221,6 +224,15 @@ class AlgorithmPPO:
             tuple: (mean_surrogate_loss, mean_value_loss, mean_entropy_loss)
             返回值：(平均替代损失, 平均价值损失, 平均熵损失)
         """
+        # LR warmup: linearly ramp LR to prevent policy shock on continued training
+        # LR 预热：只在预热窗口内调 LR，预热结束后交给 schedule 管理
+        if self.lr_warmup_steps > 0 and self.train_step < self.lr_warmup_steps:
+            progress = self.train_step / self.lr_warmup_steps
+            current_lr = self.initial_lr * (0.2 + 0.8 * progress)
+            self.learning_rate = current_lr
+            for param_group in self.optimizer.param_groups:
+                param_group["lr"] = current_lr
+
         # Initialize loss accumulators
         # 初始化损失累加器
         mean_value_loss = 0
