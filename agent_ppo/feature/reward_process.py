@@ -143,6 +143,27 @@ class RewardProcess(RewardProcessBase):
         quality = posture_quality * height_quality
         return vel * quality
 
+    def _reward_terrain_adaptive_velocity(self):
+        """Boost forward velocity reward on uphill, suppress on downhill.
+
+        从16×16高度扫描算前方坡度：远处(1.2-1.5m) vs 近处(0-0.2m)
+        上坡/上台阶→倍率>1鼓励冲坡，下坡→倍率<1防摔倒。
+        """
+        robot = self._get_robot_asset()
+        vel = robot.data.root_lin_vel_b[:, 0]
+
+        sensor = self.env.scene.sensors["height_scanner"]
+        scan = sensor.data.pos_w[:, 2:3] - sensor.data.ray_hits_w[..., 2]
+        grid = scan.view(self.env.num_envs, 16, 16)
+
+        body_y = slice(5, 11)
+        near = grid[:, body_y, 0:3].mean(dim=(1, 2))
+        far = grid[:, body_y, 12:15].mean(dim=(1, 2))
+
+        slope = far - near
+        multiplier = 1.0 + torch.tanh(slope * 2.0)
+        return vel * multiplier
+
     def _reward_x_command_hip_regular(self):
         """Penalize asymmetric hip joints during forward movement.
 

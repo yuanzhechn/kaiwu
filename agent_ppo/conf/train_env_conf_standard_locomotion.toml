@@ -81,7 +81,9 @@ command_name = "base_velocity"
 [rewards.forward_velocity]
 weight = 1.0
 
-# --- 步态对称 ---
+[rewards.terrain_adaptive_velocity]
+weight = 1.5
+
 [rewards.air_time_variance_penalty]
 weight = -2.0
 
