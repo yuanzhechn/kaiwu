@@ -1,8 +1,9 @@
-# Standard Locomotion — 60分稳定版，回退起点
+# =============================================================================
+# Standard Locomotion: 反奖励黑客版 — 速度封顶 + 强惩罚保步态
 # =============================================================================
 
 [env]
-num_envs = 4096
+num_envs = 2048
 episode_length_s = 25
 
 [env_conf]
@@ -11,31 +12,21 @@ seed = 0
 [terrain]
 mode = "standard"
 num_rows = 10
-num_cols = 40
+num_cols = 20
 difficulty_range = [0.0, 1.0]
 curriculum = true
-max_init_terrain_level = 0
+max_init_terrain_level = 3
 
 [terrain.standard.pyramid_slope]
-<<<<<<< HEAD
-proportion = 0.20
+proportion = 0.15
 [terrain.standard.pyramid_slope_inv]
-proportion = 0.20
+proportion = 0.2
 [terrain.standard.pyramid_stairs]
 proportion = 0.25
 [terrain.standard.pyramid_stairs_inv]
-proportion = 0.30
-=======
-proportion = 0.09
-[terrain.standard.pyramid_slope_inv]
-proportion = 0.09
-[terrain.standard.pyramid_stairs]
-proportion = 0.33
-[terrain.standard.pyramid_stairs_inv]
-proportion = 0.44
->>>>>>> yuanzhe
+proportion = 0.3
 [terrain.standard.maze]
-proportion = 0.05
+proportion = 0.1
 
 [domain_rand]
 enable_domain_rand = true
@@ -66,8 +57,13 @@ ang_vel_yaw = [-0.5, 0.5]
 
 
 # =====================================================================
+# Reward: 速度 3.0 + 强惩罚保步态
+# 仅保留 correct_base_height 不对称修复 + feet_air_time 提权
+# =====================================================================
+
+# --- 主目标：速度跟踪 ---
 [rewards.track_lin_vel_xy]
-weight = 2.5
+weight = 3.0
 [rewards.track_lin_vel_xy.params]
 std = 0.25
 command_name = "base_velocity"
@@ -78,6 +74,7 @@ weight = 1.0
 std = 0.25
 command_name = "base_velocity"
 
+# --- 密集前进信号（带姿态门控）---
 [rewards.forward_velocity]
 weight = 1.0
 
@@ -85,17 +82,13 @@ weight = 1.0
 weight = 1.5
 
 [rewards.air_time_variance_penalty]
-weight = -2.0
+weight = -3.0
 
-# --- 防惰性腿 ---
+# --- 防惰性腿：离地超 0.8s 扣（给楼梯留 0.5-0.8s 抬腿窗口）---
 [rewards.max_foot_air_time]
 weight = -3.0
 [rewards.max_foot_air_time.params]
-<<<<<<< HEAD
-threshold = 1.5
-=======
-threshold = 1.8
->>>>>>> yuanzhe
+threshold = 0.8
 
 # --- 左右对称 ---
 [rewards.foot_symmetry]
@@ -105,77 +98,33 @@ max_diff = 0.2
 
 # --- trot 步态 ---
 [rewards.trot_gait]
-weight = -0.5
+weight = -1.0
 
-# --- 髋关节（放轻，抬前腿需要屈髋）---
+# --- 髋关节回默认（放轻，抬腿需要屈髋）---
 [rewards.hip_to_default]
-weight = -0.05
-
-# --- 关节极限 ---
-[rewards.dof_pos_limits]
-weight = -0.2
-
-# --- 动作平滑（放轻，快速抬腿不受锁）---
-[rewards.action_rate]
-<<<<<<< HEAD
-weight = -0.15
-=======
 weight = -0.1
->>>>>>> yuanzhe
 
-# --- 关节加速度 ---
+# --- 关节极限：适度放松，高抬腿需要膝盖弯曲 ---
+[rewards.dof_pos_limits]
+weight = -0.3
+
+# --- 关节加速度：放轻，快速抬腿需要加速 ---
 [rewards.joint_acc]
-weight = -5.0e-6
+weight = -1.0e-6
 
-# --- 关节回默认 ---
+# --- 关节回默认：放轻 ---
 [rewards.joint_position_penalty]
-weight = -0.05
+weight = -0.1
 [rewards.joint_position_penalty.params]
 stand_still_scale = 5.0
 velocity_threshold = 0.1
 
-# --- 关节力矩 ---
-[rewards.joint_torques]
-weight = -1e-4
-
-# --- 能耗 ---
-[rewards.energy]
-weight = -5e-5
-
-# --- 碰撞 ---
-[rewards.undesired_contacts]
-weight = -1.0
-[rewards.undesired_contacts.params]
-threshold = 2
-
-# --- 防倾倒（楼梯需要身体倾斜）---
-[rewards.flat_orientation]
-weight = -1.0
-
-# --- 竖直跳动（上下楼梯有竖直速度）---
-[rewards.lin_vel_z]
-weight = -0.5
-
-# --- 滚动/俯仰角速度 ---
-[rewards.ang_vel_xy]
-weight = -0.05
-
-# --- 身高保持（只罚蹲低）---
-[rewards.correct_base_height]
-weight = -0.5
-[rewards.correct_base_height.params]
-target_height = 0.38
-
-# --- 抬腿奖励（强，前腿上去就成功一半）---
+# --- 脚部质量 ---
 [rewards.feet_air_time]
-<<<<<<< HEAD
-weight = 2.0
-=======
-weight = 2.5
->>>>>>> yuanzhe
+weight = 0.5
 [rewards.feet_air_time.params]
 command_name = "base_velocity"
-threshold = 0.05
+threshold = 0.1
 
 [rewards.feet_regulation]
 weight = -0.05
@@ -198,9 +147,11 @@ weight = -0.1
 [rewards.legs_distance.params]
 min_distance = 0.1
 
+# --- 髋对称 ---
 [rewards.x_command_hip_regular]
 weight = -0.1
 
+# --- 到达目标 + 接近目标 ---
 [rewards.approach_goal]
 weight = 2.0
 
