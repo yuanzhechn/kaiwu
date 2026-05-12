@@ -1,5 +1,4 @@
-# =============================================================================
-# Standard Locomotion: 台阶优化版 — max_init=0, 放轻碰撞+倾斜+竖直, 强抬腿
+# Standard Locomotion — 60分稳定版，回退起点
 # =============================================================================
 
 [env]
@@ -18,15 +17,15 @@ curriculum = true
 max_init_terrain_level = 0
 
 [terrain.standard.pyramid_slope]
-proportion = 0.10
+proportion = 0.09
 [terrain.standard.pyramid_slope_inv]
-proportion = 0.10
+proportion = 0.09
 [terrain.standard.pyramid_stairs]
-proportion = 0.35
+proportion = 0.33
 [terrain.standard.pyramid_stairs_inv]
 proportion = 0.44
 [terrain.standard.maze]
-proportion = 0.01
+proportion = 0.05
 
 [domain_rand]
 enable_domain_rand = true
@@ -73,7 +72,7 @@ command_name = "base_velocity"
 weight = 1.0
 
 [rewards.air_time_variance_penalty]
-weight = -3.0
+weight = -2.0
 
 [rewards.max_foot_air_time]
 weight = -3.0
@@ -86,7 +85,7 @@ weight = -2.0
 max_diff = 0.2
 
 [rewards.trot_gait]
-weight = -1.0
+weight = -0.5
 
 [rewards.hip_to_default]
 weight = -0.05
