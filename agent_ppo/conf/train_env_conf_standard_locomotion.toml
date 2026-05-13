@@ -15,7 +15,7 @@ num_rows = 10
 num_cols = 20
 difficulty_range = [0.0, 1.0]
 curriculum = true
-max_init_terrain_level = 3
+max_init_terrain_level = 0
 
 [terrain.standard.pyramid_slope]
 proportion = 0.15
@@ -63,13 +63,13 @@ ang_vel_yaw = [-0.5, 0.5]
 
 # --- 主目标：速度跟踪 ---
 [rewards.track_lin_vel_xy]
-weight = 3.5
+weight = 4.0
 
 [rewards.forward_velocity]
-weight = 1.5
+weight = 2.0
 
 [rewards.terrain_adaptive_velocity]
-weight = 2.0
+weight = 3.0
 
 [rewards.air_time_variance_penalty]
 weight = -2.0
@@ -94,19 +94,21 @@ weight = -0.05
 weight = -0.15
 
 [rewards.joint_acc]
-weight = -1e-6
+weight = -2.5e-6
 
 [rewards.joint_position_penalty]
 weight = -0.05
-[rewards.joint_position_penalty.params]
-stand_still_scale = 5.0
-velocity_threshold = 0.1
 
-[rewards.feet_air_time]
-weight = 2.5
-[rewards.feet_air_time.params]
-command_name = "base_velocity"
-threshold = 0.05
+[rewards.flat_orientation]
+weight = -1.5
+
+[rewards.lin_vel_z]
+weight = -1.0
+
+[rewards.correct_base_height]
+weight = -0.5
+[rewards.correct_base_height.params]
+target_height = 0.38
 
 [rewards.feet_regulation]
 weight = -0.05

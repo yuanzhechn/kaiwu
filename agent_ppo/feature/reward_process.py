@@ -159,7 +159,7 @@ class RewardProcess(RewardProcessBase):
         near = grid[:, body_y, 0:3].mean(dim=(1, 2))
         far = grid[:, body_y, 12:15].mean(dim=(1, 2))
 
-        slope = far - near
+        slope = near - far  # 上坡时 near > far → 正斜率
         multiplier = 1.0 + torch.tanh(slope * 2.0)
         return vel * multiplier
 
