@@ -185,10 +185,10 @@ class RewardProcess(RewardProcessBase):
         return slope * avg_lift
 
     def _reward_uphill_straight(self):
-        """Penalize turning/lateral movement when uphill is ahead.
+        """Severely penalize turning/lateral movement/stopping when uphill is ahead.
 
-        前方检测到上坡/上台阶时惩罚转向和侧移，逼狗直面上坡而不是绕弯。
-        slope=0 的平地/下坡不惩罚。
+        前方有坡时：转向罚(指数倍)、侧移罚、停住也罚。逼狗只能直冲。
+        平地/下坡 slope=0 不罚。
         """
         robot = self._get_robot_asset()
 
@@ -199,11 +199,36 @@ class RewardProcess(RewardProcessBase):
         near = grid[:, 4:12, 0:4].mean(dim=(1, 2))
         far = grid[:, 4:12, 10:14].mean(dim=(1, 2))
         slope = torch.clip(near - far, min=0.0)
+        slope_intensity = torch.tanh(slope * 5.0)  # 0→1，越陡越痛
 
-        angular_penalty = torch.abs(robot.data.root_ang_vel_b[:, 2])
-        lateral_penalty = torch.abs(robot.data.root_lin_vel_b[:, 1])
+        angular = torch.abs(robot.data.root_ang_vel_b[:, 2])
+        lateral = torch.abs(robot.data.root_lin_vel_b[:, 1])
+        stopped = torch.clip(0.3 - robot.data.root_lin_vel_b[:, 0], min=0.0)
 
-        return slope * (angular_penalty * 3.0 + lateral_penalty * 2.0)
+        return slope_intensity * (
+            torch.exp(angular * 3.0) - 1.0
+            + lateral * 5.0
+            + stopped * 3.0
+        )
+
+    def _reward_uphill_charge(self):
+        """Reward forward velocity when uphill is ahead.
+
+        前方有坡时直走给分，对冲 uphill_straight 的惩罚压力，
+        防止狗因惩罚过重而摆烂不动。
+        """
+        robot = self._get_robot_asset()
+        vel = robot.data.root_lin_vel_b[:, 0]
+
+        sensor = self.env.scene.sensors["height_scanner"]
+        scan = sensor.data.pos_w[:, 2:3] - sensor.data.ray_hits_w[..., 2]
+        grid = scan.view(self.env.num_envs, 16, 16)
+
+        near = grid[:, 4:12, 0:4].mean(dim=(1, 2))
+        far = grid[:, 4:12, 10:14].mean(dim=(1, 2))
+        slope_intensity = torch.clip(torch.tanh((near - far) * 5.0), min=0.0)
+
+        return vel * slope_intensity
 
     def _reward_x_command_hip_regular(self):
         """Penalize asymmetric hip joints during forward movement.
