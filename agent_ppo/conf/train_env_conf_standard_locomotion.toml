@@ -80,13 +80,16 @@ weight = 2.0
 [rewards.terrain_adaptive_velocity]
 weight = 3.0
 
+[rewards.terrain_adaptive_lift]
+weight = 2.0
+
 [rewards.air_time_variance_penalty]
 weight = -2.0
 
 [rewards.max_foot_air_time]
-weight = -1.5
+weight = -1.0
 [rewards.max_foot_air_time.params]
-threshold = 1.5
+threshold = 2.0
 
 [rewards.foot_symmetry]
 weight = -1.5
@@ -109,15 +112,27 @@ weight = -2.5e-6
 weight = -0.05
 
 [rewards.flat_orientation]
-weight = -1.5
+weight = -0.7
 
 [rewards.lin_vel_z]
-weight = -1.0
+weight = -0.3
 
 [rewards.correct_base_height]
-weight = -0.5
+weight = -0.2
 [rewards.correct_base_height.params]
 target_height = 0.38
+
+[rewards.joint_torques]
+weight = -1e-4
+
+[rewards.energy]
+weight = -5e-5
+
+[rewards.feet_air_time]
+weight = 3.5
+[rewards.feet_air_time.params]
+command_name = "base_velocity"
+threshold = 0.02
 
 [rewards.feet_regulation]
 weight = -0.05

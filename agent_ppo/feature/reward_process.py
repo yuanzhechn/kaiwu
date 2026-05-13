@@ -143,10 +143,9 @@ class RewardProcess(RewardProcessBase):
         return vel * quality
 
     def _reward_terrain_adaptive_velocity(self):
-        """Boost forward velocity reward on uphill, suppress on downhill.
+        """Boost forward velocity reward on uphill terrain only.
 
-        从16×16高度扫描算前方坡度。扩大采样窗口、加强倍率。
-        上坡/上台阶→倍率1~3，平地/下坡→倍率1。
+        从16×16高度扫描算前方坡度。上坡/上台阶→倍率1~2，平地/下坡→倍率1。
         """
         robot = self._get_robot_asset()
         vel = robot.data.root_lin_vel_b[:, 0]
@@ -155,14 +154,35 @@ class RewardProcess(RewardProcessBase):
         scan = sensor.data.pos_w[:, 2:3] - sensor.data.ray_hits_w[..., 2]
         grid = scan.view(self.env.num_envs, 16, 16)
 
-        # 更宽的采样窗口
         near = grid[:, 4:12, 0:4].mean(dim=(1, 2))
         far = grid[:, 4:12, 10:14].mean(dim=(1, 2))
 
         slope = near - far
-        # 只有上坡 (>0) 才给倍率，下坡/平地倍数保持 1
-        multiplier = 1.0 + torch.clip(torch.tanh(slope * 5.0), min=0.0) * 2.0
+        multiplier = 1.0 + torch.clip(torch.tanh(slope * 3.0), min=0.0)
         return vel * multiplier
+
+    def _reward_terrain_adaptive_lift(self):
+        """Reward higher leg lift on steeper terrain.
+
+        根据前方坡度动态激励抬腿高度：上坡/上台阶→slope>0→抬腿越高奖励越多；
+        平地/下坡→slope≈0→不额外激励。用当前足端腾空时间近似抬腿高度。
+        """
+        sensor = self.env.scene.sensors["height_scanner"]
+        scan = sensor.data.pos_w[:, 2:3] - sensor.data.ray_hits_w[..., 2]
+        grid = scan.view(self.env.num_envs, 16, 16)
+
+        near = grid[:, 4:12, 0:4].mean(dim=(1, 2))
+        far = grid[:, 4:12, 10:14].mean(dim=(1, 2))
+        slope = torch.clip(near - far, min=0.0)
+
+        sensor_cfg = self._get_foot_sensor_cfg()
+        contact_sensor = self.env.scene.sensors[sensor_cfg.name]
+        if not getattr(contact_sensor.cfg, "track_air_time", False):
+            return torch.zeros(self.env.num_envs, device=self.env.device)
+
+        air_time = contact_sensor.data.current_air_time[:, sensor_cfg.body_ids]
+        avg_lift = air_time.mean(dim=1)
+        return slope * avg_lift
 
     def _reward_x_command_hip_regular(self):
         """Penalize asymmetric hip joints during forward movement.
