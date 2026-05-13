@@ -99,9 +99,9 @@ class LocomotionConfig(StageConfig):
 
     name = "locomotion"
     task_type = "standard"
-    num_steps_per_env = 144
-    num_mini_batches = 8
-    num_learning_epochs = 12
+    num_steps_per_env = 48
+    num_mini_batches = 4
+    num_learning_epochs = 5
     min_normalized_std = [0.04, 0.03, 0.04] * 4
     entropy_coef = 0.005
     lr_warmup_steps = 200
