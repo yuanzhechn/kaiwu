@@ -184,6 +184,27 @@ class RewardProcess(RewardProcessBase):
         avg_lift = air_time.mean(dim=1)
         return slope * avg_lift
 
+    def _reward_uphill_straight(self):
+        """Penalize turning/lateral movement when uphill is ahead.
+
+        前方检测到上坡/上台阶时惩罚转向和侧移，逼狗直面上坡而不是绕弯。
+        slope=0 的平地/下坡不惩罚。
+        """
+        robot = self._get_robot_asset()
+
+        sensor = self.env.scene.sensors["height_scanner"]
+        scan = sensor.data.pos_w[:, 2:3] - sensor.data.ray_hits_w[..., 2]
+        grid = scan.view(self.env.num_envs, 16, 16)
+
+        near = grid[:, 4:12, 0:4].mean(dim=(1, 2))
+        far = grid[:, 4:12, 10:14].mean(dim=(1, 2))
+        slope = torch.clip(near - far, min=0.0)
+
+        angular_penalty = torch.abs(robot.data.root_ang_vel_b[:, 2])
+        lateral_penalty = torch.abs(robot.data.root_lin_vel_b[:, 1])
+
+        return slope * (angular_penalty * 3.0 + lateral_penalty * 2.0)
+
     def _reward_x_command_hip_regular(self):
         """Penalize asymmetric hip joints during forward movement.
 

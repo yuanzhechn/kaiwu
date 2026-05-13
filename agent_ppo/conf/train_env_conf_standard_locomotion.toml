@@ -83,6 +83,9 @@ weight = 3.0
 [rewards.terrain_adaptive_lift]
 weight = 2.0
 
+[rewards.uphill_straight]
+weight = -3.0
+
 [rewards.air_time_variance_penalty]
 weight = -2.0
 
