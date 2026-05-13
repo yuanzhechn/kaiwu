@@ -145,8 +145,8 @@ class RewardProcess(RewardProcessBase):
     def _reward_terrain_adaptive_velocity(self):
         """Boost forward velocity reward on uphill, suppress on downhill.
 
-        从16×16高度扫描算前方坡度：远处(1.2-1.5m) vs 近处(0-0.2m)
-        上坡/上台阶→倍率>1鼓励冲坡，下坡→倍率<1防摔倒。
+        从16×16高度扫描算前方坡度。扩大采样窗口、加强倍率。
+        上坡/上台阶→倍率1~3，平地/下坡→倍率1。
         """
         robot = self._get_robot_asset()
         vel = robot.data.root_lin_vel_b[:, 0]
@@ -155,12 +155,13 @@ class RewardProcess(RewardProcessBase):
         scan = sensor.data.pos_w[:, 2:3] - sensor.data.ray_hits_w[..., 2]
         grid = scan.view(self.env.num_envs, 16, 16)
 
-        body_y = slice(5, 11)
-        near = grid[:, body_y, 0:3].mean(dim=(1, 2))
-        far = grid[:, body_y, 12:15].mean(dim=(1, 2))
+        # 更宽的采样窗口
+        near = grid[:, 4:12, 0:4].mean(dim=(1, 2))
+        far = grid[:, 4:12, 10:14].mean(dim=(1, 2))
 
-        slope = near - far  # 上坡时 near > far → 正斜率
-        multiplier = 1.0 + torch.tanh(slope * 2.0)
+        slope = near - far
+        # 只有上坡 (>0) 才给倍率，下坡/平地倍数保持 1
+        multiplier = 1.0 + torch.clip(torch.tanh(slope * 5.0), min=0.0) * 2.0
         return vel * multiplier
 
     def _reward_x_command_hip_regular(self):

@@ -64,6 +64,15 @@ ang_vel_yaw = [-0.5, 0.5]
 # --- 主目标：速度跟踪 ---
 [rewards.track_lin_vel_xy]
 weight = 4.0
+[rewards.track_lin_vel_xy.params]
+std = 0.25
+command_name = "base_velocity"
+
+[rewards.track_ang_vel_z]
+weight = 1.0
+[rewards.track_ang_vel_z.params]
+std = 0.25
+command_name = "base_velocity"
 
 [rewards.forward_velocity]
 weight = 2.0
