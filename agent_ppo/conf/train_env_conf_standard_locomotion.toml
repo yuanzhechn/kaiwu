@@ -57,7 +57,7 @@ ang_vel_yaw = [-0.5, 0.5]
 
 # =====================================================================
 [rewards.track_lin_vel_xy]
-weight = 2.5
+weight = 3.0
 [rewards.track_lin_vel_xy.params]
 std = 0.25
 command_name = "base_velocity"
@@ -70,6 +70,12 @@ command_name = "base_velocity"
 
 [rewards.forward_velocity]
 weight = 1.0
+
+[rewards.terrain_adaptive_velocity]
+weight = 3.0
+
+[rewards.uphill_straight]
+weight = -2.0
 
 [rewards.air_time_variance_penalty]
 weight = -3.0
