@@ -1,9 +1,8 @@
-# =============================================================================
-# Standard Locomotion: 反奖励黑客版 — 速度封顶 + 强惩罚保步态
+# Standard Locomotion — yz_21_add3 baseline + feet_air_time boost
 # =============================================================================
 
 [env]
-num_envs = 2048
+num_envs = 4096
 episode_length_s = 25
 
 [env_conf]
@@ -12,21 +11,21 @@ seed = 0
 [terrain]
 mode = "standard"
 num_rows = 10
-num_cols = 20
+num_cols = 40
 difficulty_range = [0.0, 1.0]
 curriculum = true
 max_init_terrain_level = 0
 
 [terrain.standard.pyramid_slope]
-proportion = 0.15
+proportion = 0.10
 [terrain.standard.pyramid_slope_inv]
-proportion = 0.2
+proportion = 0.10
 [terrain.standard.pyramid_stairs]
-proportion = 0.25
+proportion = 0.40
 [terrain.standard.pyramid_stairs_inv]
-proportion = 0.3
+proportion = 0.39
 [terrain.standard.maze]
-proportion = 0.1
+proportion = 0.01
 
 [domain_rand]
 enable_domain_rand = true
@@ -51,19 +50,14 @@ lin_vel_y = [-0.5, 0.5]
 ang_vel_z = [-1.0, 1.0]
 
 [commands.ranges]
-lin_vel_x = [0.4, 0.7]
+lin_vel_x = [0.3, 0.6]
 lin_vel_y = [-0.2, 0.2]
 ang_vel_yaw = [-0.5, 0.5]
 
 
 # =====================================================================
-# Reward: 速度 3.0 + 强惩罚保步态
-# 仅保留 correct_base_height 不对称修复 + feet_air_time 提权
-# =====================================================================
-
-# --- 主目标：速度跟踪 ---
 [rewards.track_lin_vel_xy]
-weight = 4.0
+weight = 2.5
 [rewards.track_lin_vel_xy.params]
 std = 0.25
 command_name = "base_velocity"
@@ -75,64 +69,38 @@ std = 0.25
 command_name = "base_velocity"
 
 [rewards.forward_velocity]
-weight = 2.0
-
-[rewards.terrain_adaptive_velocity]
-weight = 3.0
-
-[rewards.terrain_adaptive_lift]
-weight = 2.0
-
-[rewards.uphill_straight]
-weight = -8.0
-
-[rewards.uphill_charge]
-weight = 5.0
+weight = 1.0
 
 [rewards.air_time_variance_penalty]
-weight = -2.0
+weight = -3.0
 
 [rewards.max_foot_air_time]
-weight = -1.0
+weight = -3.0
 [rewards.max_foot_air_time.params]
-threshold = 2.0
+threshold = 1.2
 
 [rewards.foot_symmetry]
-weight = -1.5
+weight = -2.0
 [rewards.foot_symmetry.params]
-max_diff = 0.3
+max_diff = 0.2
 
 [rewards.trot_gait]
-weight = -0.5
+weight = -1.0
 
 [rewards.hip_to_default]
-weight = -0.05
+weight = -0.1
 
 [rewards.dof_pos_limits]
-weight = -0.15
-
-[rewards.joint_acc]
-weight = -2.5e-6
-
-[rewards.joint_position_penalty]
-weight = -0.05
-
-[rewards.flat_orientation]
-weight = -0.7
-
-[rewards.lin_vel_z]
 weight = -0.3
 
-[rewards.correct_base_height]
-weight = -0.2
-[rewards.correct_base_height.params]
-target_height = 0.38
+[rewards.joint_acc]
+weight = -1e-6
 
-[rewards.joint_torques]
-weight = -1e-4
-
-[rewards.energy]
-weight = -5e-5
+[rewards.joint_position_penalty]
+weight = -0.1
+[rewards.joint_position_penalty.params]
+stand_still_scale = 5.0
+velocity_threshold = 0.1
 
 [rewards.feet_air_time]
 weight = 3.5
@@ -161,11 +129,9 @@ weight = -0.1
 [rewards.legs_distance.params]
 min_distance = 0.1
 
-# --- 髋对称 ---
 [rewards.x_command_hip_regular]
 weight = -0.1
 
-# --- 到达目标 + 接近目标 ---
 [rewards.approach_goal]
 weight = 2.0
 
