@@ -72,10 +72,10 @@ command_name = "base_velocity"
 weight = 1.0
 
 [rewards.terrain_adaptive_velocity]
-weight = 3.0
+weight = 4.0
 
 [rewards.uphill_straight]
-weight = -2.0
+weight = -12.0
 
 [rewards.air_time_variance_penalty]
 weight = -3.0
@@ -104,9 +104,12 @@ weight = -1e-6
 
 [rewards.joint_position_penalty]
 weight = -0.1
-[rewards.joint_position_penalty.params]
-stand_still_scale = 5.0
-velocity_threshold = 0.1
+
+[rewards.joint_torques]
+weight = -2e-4
+
+[rewards.energy]
+weight = -1e-4
 
 [rewards.feet_air_time]
 weight = 3.5
