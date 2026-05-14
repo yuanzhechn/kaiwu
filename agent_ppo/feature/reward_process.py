@@ -158,7 +158,7 @@ class RewardProcess(RewardProcessBase):
         far = grid[:, 4:12, 10:14].mean(dim=(1, 2))
 
         slope = near - far
-        multiplier = 1.0 + torch.clip(torch.tanh(slope * 3.0), min=0.0) * 3.0
+        multiplier = 1.0 + torch.tanh(slope * 3.0)
         return vel * multiplier
 
     def _reward_terrain_adaptive_lift(self):
@@ -185,10 +185,9 @@ class RewardProcess(RewardProcessBase):
         return slope * avg_lift
 
     def _reward_uphill_straight(self):
-        """Penalize turning/lateral movement when uphill is ahead.
+        """Severely penalize turning/lateral/stopping when uphill ahead.
 
-        前方检测到上坡/上台阶时惩罚转向和侧移，逼狗直面上坡而不是绕弯。
-        slope=0 的平地/下坡不惩罚。
+        坡前转向/侧移/停住全部重罚。slope_intensity 让陡坡更痛。
         """
         robot = self._get_robot_asset()
 
@@ -198,12 +197,17 @@ class RewardProcess(RewardProcessBase):
 
         near = grid[:, 4:12, 0:4].mean(dim=(1, 2))
         far = grid[:, 4:12, 10:14].mean(dim=(1, 2))
-        slope = torch.clip(near - far, min=0.0)
+        slope_intensity = torch.clip(torch.tanh((near - far) * 5.0), min=0.0)
 
-        angular_penalty = torch.abs(robot.data.root_ang_vel_b[:, 2])
-        lateral_penalty = torch.abs(robot.data.root_lin_vel_b[:, 1])
+        angular = torch.abs(robot.data.root_ang_vel_b[:, 2])
+        lateral = torch.abs(robot.data.root_lin_vel_b[:, 1])
+        stopped = torch.clip(0.3 - robot.data.root_lin_vel_b[:, 0], min=0.0)
 
-        return slope * (angular_penalty + lateral_penalty)
+        return slope_intensity * (
+            torch.exp(angular * 4.0) - 1.0
+            + lateral * 5.0
+            + stopped * 3.0
+        )
 
     def _reward_x_command_hip_regular(self):
         """Penalize asymmetric hip joints during forward movement.
