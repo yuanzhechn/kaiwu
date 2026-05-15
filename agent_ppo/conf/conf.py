@@ -122,7 +122,7 @@ class Config:
 
     # Switch stage by changing CURRENT
     # 通过修改 CURRENT 切换阶段
-    CURRENT = LocomotionConfig
+    CURRENT = NavConfig
 
     @staticmethod
     def load_conf(logger):
