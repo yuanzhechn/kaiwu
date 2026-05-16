@@ -15,4 +15,7 @@ class CriticObservationProcess(ObservationProcess):
 
     def process(self):
         obs = self.default_observation()
+        if self._get_num_goal_obs() > 0:
+            goal_obs = self.goal_position_in_robot_frame()
+            obs = self.concatenate_terms(obs, goal_obs)
         return obs

@@ -1,10 +1,7 @@
-# =============================================================================
-# Track Nav: yz_t2基线 + wall_proximity + goal_heading
-# =============================================================================
-
+# Track Nav: tuned — faster resample + stronger nav + wall_proximity
 [env]
 num_envs = 2048
-episode_length_s = 120
+episode_length_s = 150
 
 [env_conf]
 seed = 0
@@ -36,34 +33,25 @@ add_noise = true
 pos = [0.0, 0.0, 0.35]
 
 [commands]
-resampling_time = [2.0, 4.0]
+resampling_time = [2.0, 3.0]
 
 [commands.limit]
-lin_vel_x = [0.0, 0.6]
+lin_vel_x = [0.0, 0.8]
 lin_vel_y = [-0.4, 0.4]
 ang_vel_z = [-2.5, 2.5]
 
 [commands.ranges]
-lin_vel_x = [0.0, 0.4]
+lin_vel_x = [0.0, 0.5]
 lin_vel_y = [-0.3, 0.3]
 ang_vel_yaw = [-1.5, 1.5]
 
 
-# =====================================================================
-# 导航信号（yz_t2的heading+approach + 新goal_heading做近距离拉力）
-# =====================================================================
-
+# 导航信号
 [rewards.heading_velocity]
-weight = 4.0
+weight = 5.0
 
 [rewards.approach_goal]
-weight = 8.0
-
-[rewards.goal_heading]
-weight = 3.0
-[rewards.goal_heading.params]
-proximity_threshold = 3.0
-bonus_scale = 3.0
+weight = 6.0
 
 [rewards.reach_goal]
 weight = 10.0
@@ -71,52 +59,40 @@ weight = 10.0
 threshold = 0.8
 
 [rewards.navigation_time]
-weight = -0.005
+weight = -0.008
 
-# =====================================================================
-# 基础运动保底
-# =====================================================================
-
+# 基础运动
 [rewards.track_lin_vel_xy]
-weight = 0.3
+weight = 0.15
 [rewards.track_lin_vel_xy.params]
 std = 0.25
 command_name = "base_velocity"
 
 [rewards.track_ang_vel_z]
-weight = 0.2
+weight = 0.1
 [rewards.track_ang_vel_z.params]
 std = 0.25
 command_name = "base_velocity"
 
-# =====================================================================
-# 避障 + 安全（轻量，基于yz_t2有完成的基线）
-# =====================================================================
-
+# 避障 + 安全
 [rewards.obstacle_evasion]
-weight = -3.0
+weight = -2.0
 [rewards.obstacle_evasion.params]
 command_name = "base_velocity"
-obstacle_threshold = 0.1
-near_x_end = 8
-turn_std = 0.4
 
 [rewards.wall_proximity]
 weight = -3.0
 
-[rewards.path_guided]
-weight = 4.0
-
 [rewards.undesired_contacts]
-weight = -1.0
+weight = -2.0
 [rewards.undesired_contacts.params]
-threshold = 3
+threshold = 1
 
 [rewards.termination]
 weight = -10.0
 
 [rewards.flat_orientation]
-weight = -1.0
+weight = -1.5
 
 [rewards.lin_vel_z]
 weight = -1.0
