@@ -335,6 +335,25 @@ class RewardProcess(RewardProcessBase):
         has_fwd_cmd = (cmd[:, 0] > 0.05).float()
         return blocked * not_evading * has_fwd_cmd
 
+    def _reward_wall_proximity(self):
+        """Penalize proximity to lateral walls using the height scanner.
+
+        检测左右两侧墙壁：在地面高度扫描中找障碍物，越近罚越重。
+        """
+        sensor = self.env.scene.sensors["height_scanner"]
+        scan = sensor.data.pos_w[:, 2:3] - sensor.data.ray_hits_w[..., 2]
+        grid = scan.view(self.env.num_envs, 16, 16)
+
+        left = grid[:, 1:4, 3:9]
+        right = grid[:, 12:15, 3:9]
+
+        blocked_left = (left < 0.1).float()
+        blocked_right = (right < 0.1).float()
+
+        proximity = torch.tensor([1.0, 0.7, 0.4, 0.2, 0.1, 0.05], device=self.env.device).view(1, 1, 6)
+
+        return (blocked_left * proximity).sum(dim=(1, 2)) + (blocked_right * proximity).sum(dim=(1, 2))
+
     def _reward_approach_goal(self):
         if not hasattr(self.env, "goal_positions") or self.env.goal_positions is None:
             return torch.zeros(self.env.num_envs, device=self.env.device)
@@ -368,6 +387,30 @@ class RewardProcess(RewardProcessBase):
         unit_dir = direction / (torch.norm(direction, dim=1, keepdim=True) + 1e-6)
         projected_vel = torch.sum(robot_vel * unit_dir, dim=1)
         return projected_vel
+
+    def _reward_goal_heading(self, proximity_threshold: float = 3.0, bonus_scale: float = 3.0):
+        """Reward velocity toward goal, amplified by proximity.
+
+        速度朝向目标方向的分量 × 近距离加成。越靠近出口拉力越强。
+        """
+        if not hasattr(self.env, "goal_positions") or self.env.goal_positions is None:
+            return torch.zeros(self.env.num_envs, device=self.env.device)
+
+        robot = self._get_robot_asset()
+        robot_vel = robot.data.root_lin_vel_w[:, :2]
+        robot_pos = robot.data.root_pos_w[:, :2]
+        goal_pos = self.env.goal_positions[:, :2]
+
+        direction = goal_pos - robot_pos
+        dist = torch.norm(direction, dim=1, keepdim=True)
+        unit_dir = direction / (dist + 1e-6)
+        projected_vel = torch.sum(robot_vel * unit_dir, dim=1)
+
+        dist_1d = dist.squeeze(-1)
+        proximity = torch.clip((proximity_threshold - dist_1d) / proximity_threshold, min=0.0)
+        multiplier = 1.0 + bonus_scale * proximity
+
+        return projected_vel * multiplier
 
     def _reward_reach_goal(self, threshold: float = 0.6):
         if not hasattr(self.env, "goal_positions") or self.env.goal_positions is None:
