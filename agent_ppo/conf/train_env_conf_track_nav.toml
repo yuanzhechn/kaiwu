@@ -1,5 +1,5 @@
 # =============================================================================
-# Track Nav: 强化避障+近距离拉力+提速响应
+# Track Nav: yz_t2基线 + wall_proximity + goal_heading
 # =============================================================================
 
 [env]
@@ -36,7 +36,7 @@ add_noise = true
 pos = [0.0, 0.0, 0.35]
 
 [commands]
-resampling_time = [1.5, 3.0]
+resampling_time = [2.0, 4.0]
 
 [commands.limit]
 lin_vel_x = [0.0, 0.6]
@@ -50,11 +50,17 @@ ang_vel_yaw = [-1.5, 1.5]
 
 
 # =====================================================================
-# 导航信号（核心）
+# 导航信号（yz_t2的heading+approach + 新goal_heading做近距离拉力）
 # =====================================================================
 
+[rewards.heading_velocity]
+weight = 4.0
+
+[rewards.approach_goal]
+weight = 8.0
+
 [rewards.goal_heading]
-weight = 6.0
+weight = 3.0
 [rewards.goal_heading.params]
 proximity_threshold = 3.0
 bonus_scale = 3.0
@@ -62,7 +68,7 @@ bonus_scale = 3.0
 [rewards.reach_goal]
 weight = 10.0
 [rewards.reach_goal.params]
-threshold = 0.6
+threshold = 0.8
 
 [rewards.navigation_time]
 weight = -0.005
@@ -84,21 +90,11 @@ std = 0.25
 command_name = "base_velocity"
 
 # =====================================================================
-# 地形自适应——帮助通过斜坡/楼梯段
-# =====================================================================
-
-[rewards.terrain_adaptive_velocity]
-weight = 0.3
-
-[rewards.uphill_straight]
-weight = -1.5
-
-# =====================================================================
-# 避障 + 安全（全面强化）
+# 避障 + 安全（轻量，基于yz_t2有完成的基线）
 # =====================================================================
 
 [rewards.obstacle_evasion]
-weight = -6.0
+weight = -3.0
 [rewards.obstacle_evasion.params]
 command_name = "base_velocity"
 obstacle_threshold = 0.1
@@ -108,16 +104,19 @@ turn_std = 0.4
 [rewards.wall_proximity]
 weight = -3.0
 
+[rewards.path_guided]
+weight = 4.0
+
 [rewards.undesired_contacts]
 weight = -1.0
 [rewards.undesired_contacts.params]
 threshold = 3
 
 [rewards.termination]
-weight = -20.0
+weight = -10.0
 
 [rewards.flat_orientation]
-weight = -1.5
+weight = -1.0
 
 [rewards.lin_vel_z]
 weight = -1.0

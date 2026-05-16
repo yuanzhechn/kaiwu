@@ -354,6 +354,43 @@ class RewardProcess(RewardProcessBase):
 
         return (blocked_left * proximity).sum(dim=(1, 2)) + (blocked_right * proximity).sum(dim=(1, 2))
 
+    def _reward_path_guided(self, num_rays: int = 5):
+        """Reward velocity toward the clearest forward path using ray-casting.
+
+        在-30°到+30°间等距投射虚拟射线，找最通畅的方向。
+        机器人朝最通畅方向走就奖励，朝被堵方向走就罚。
+        用16×16高度扫描的前几行做射线检测。
+        """
+        if not hasattr(self.env, "goal_positions") or self.env.goal_positions is None:
+            return torch.zeros(self.env.num_envs, device=self.env.device)
+
+        robot = self._get_robot_asset()
+        vel = robot.data.root_lin_vel_w[:, :2]
+
+        sensor = self.env.scene.sensors["height_scanner"]
+        scan = sensor.data.pos_w[:, 2:3] - sensor.data.ray_hits_w[..., 2]
+        grid = scan.view(self.env.num_envs, 16, 16)
+        blocked = (grid < 0.1).float()
+
+        clearance = torch.zeros(self.env.num_envs, num_rays, device=self.env.device)
+        angles = torch.linspace(-0.5, 0.5, num_rays, device=self.env.device)
+
+        center_col = 7.5
+        for r, angle in enumerate(angles):
+            for d in range(1, 15):
+                col = center_col + d * torch.sin(angle)
+                row = 7.5 + d * torch.cos(angle)
+                col_idx = torch.clip(torch.round(col).long(), 0, 15)
+                row_idx = torch.clip(torch.round(row).long(), 0, 15)
+                hit = blocked[torch.arange(self.env.num_envs), row_idx, col_idx]
+                clearance[:, r] += (1.0 - hit) * (16 - d)
+
+        best_ray = clearance.argmax(dim=1)
+        best_angle = angles[best_ray]
+        vel_angle = torch.atan2(vel[:, 1], vel[:, 0])
+        alignment = torch.cos(vel_angle - best_angle)
+        return alignment * clearance.max(dim=1).values / 100.0
+
     def _reward_approach_goal(self):
         if not hasattr(self.env, "goal_positions") or self.env.goal_positions is None:
             return torch.zeros(self.env.num_envs, device=self.env.device)
