@@ -10,6 +10,7 @@ Author: Tencent AI Arena Authors
 
 import torch
 import numpy as np
+import os
 
 torch.manual_seed(0)
 torch.cuda.manual_seed_all(0)
@@ -19,7 +20,7 @@ import torch.optim as optim
 
 from kaiwudrl.interface.agent import BaseAgent
 from agent_ppo.feature.definition import ActData
-from agent_ppo.conf.conf import Config
+from agent_ppo.conf.conf import Config, _load_toml
 from agent_ppo.model.actor_critic import ActorCritic
 from agent_ppo.algorithm.algorithm_ppo import AlgorithmPPO
 from tools.train_env_conf_validate import check_usr_conf
@@ -33,6 +34,7 @@ class Agent(BaseAgent):
         self.monitor = monitor
 
         usr_conf, usr_conf_file, is_eval, stage = Config.load_conf(self.logger)
+        self.is_eval = is_eval
         valid, message = check_usr_conf(usr_conf, is_eval, self.logger)
         if not valid:
             self.logger.error(f"check_usr_conf is {valid}, message is {message}, please check {usr_conf_file}")
@@ -50,12 +52,35 @@ class Agent(BaseAgent):
 
         num_proprio = stage.num_proprio_obs
         num_scan = stage.num_scan
+        num_goal_obs = getattr(stage, "num_goal_obs", 0)
 
-        # policy obs = proprio + scan
-        # 策略观测 = 本体感知 + 扫描
-        self.num_obs = num_proprio + num_scan
+        # policy obs = proprio + scan + goal
+        # 策略观测 = 本体感知 + 扫描 + 目标
+        self.num_obs = num_proprio + num_scan + num_goal_obs
 
-        self._init_flat(num_proprio, num_scan, stage)
+        self._init_flat(num_proprio, num_scan, num_goal_obs, stage)
+
+        train_stage_conf = {}
+        if is_eval and stage.task_type == "track":
+            train_stage_conf = self._load_train_stage_conf(stage)
+
+        # Pure-RL navigation: no local planner is used.  In evaluation, platform
+        # command ranges may be unrelated to this training objective, so keep the
+        # policy command observation aligned with the forward-walking anchor.
+        self.eval_command_override = None
+        if is_eval and stage.task_type == "track":
+            rl_nav_conf = train_stage_conf.get("rl_navigation", {}).copy()
+            rl_nav_conf.update(usr_conf.get("rl_navigation", {}))
+            if bool(rl_nav_conf.get("eval_command_override", True)):
+                cmd = rl_nav_conf.get("eval_command", [0.55, 0.0, 0.0])
+                if len(cmd) == 3:
+                    self.eval_command_override = torch.tensor(
+                        cmd, device=self.device, dtype=torch.float32
+                    )
+                    self.logger.info(
+                        "[RLNavigation] Eval policy command obs override enabled: "
+                        f"{cmd}"
+                    )
 
         self.num_steps_per_env = stage.num_steps_per_env
         self.save_interval = stage.model_save_interval
@@ -73,7 +98,32 @@ class Agent(BaseAgent):
 
         super().__init__(agent_type, device, logger, monitor)
 
-    def _init_flat(self, num_proprio, num_scan, stage):
+    def _load_train_stage_conf(self, stage):
+        train_conf_file = f"agent_ppo/conf/train_env_conf_{stage.task_type}_{stage.name}.toml"
+        if not os.path.exists(train_conf_file):
+            return {}
+        try:
+            return _load_toml(train_conf_file)
+        except Exception as exc:
+            if self.logger is not None:
+                self.logger.warning(
+                    f"[RLNavigation] Failed to load train stage config "
+                    f"from {train_conf_file}: {exc}"
+                )
+            return {}
+
+    def _apply_eval_command_to_obs(self, obs):
+        if obs is None or obs.shape[-1] < 9:
+            return obs
+        if self.eval_command_override is None:
+            return obs
+        nav_obs = obs.clone()
+        nav_obs[:, 6:9] = self.eval_command_override.to(
+            device=obs.device, dtype=obs.dtype
+        )
+        return nav_obs
+
+    def _init_flat(self, num_proprio, num_scan, num_goal_obs, stage):
         """
         Initialize single-model (flat) architecture.
         初始化单模型（扁平）架构。
@@ -85,6 +135,7 @@ class Agent(BaseAgent):
             actor_hidden_dims=stage.actor_hidden_dims,
             critic_hidden_dims=stage.critic_hidden_dims,
             activation=stage.activation,
+            init_noise_std=getattr(stage, "init_noise_std", 1.0),
         ).to(self.device)
 
         self.logger.info(f"Actor MLP: {self.model.actor}")
@@ -100,11 +151,11 @@ class Agent(BaseAgent):
             logger=self.logger,
             monitor=self.monitor,
             learning_rate=stage.lr,
+            clip_param=getattr(stage, "clip_param", 0.2),
+            entropy_coef=getattr(stage, "entropy_coef", 0.01),
+            desired_kl=getattr(stage, "desired_kl", 0.01),
             num_mini_batches=stage.num_mini_batches,
             num_learning_epochs=stage.num_learning_epochs,
-            entropy_coef=stage.entropy_coef,
-            schedule=stage.schedule,
-            lr_warmup_steps=stage.lr_warmup_steps,
         )
 
     def exploit(self, list_obs_data):
@@ -114,6 +165,7 @@ class Agent(BaseAgent):
         """
         (obs) = list_obs_data
         with torch.no_grad():
+            obs = self._apply_eval_command_to_obs(obs)
             actions = self.algorithm.actor_critic.act_inference(obs)
             return [ActData(action=actions)]
 
@@ -137,6 +189,16 @@ class Agent(BaseAgent):
         (obs, critic_obs) = list_obs_data
 
         with torch.no_grad():
+            if self.is_eval:
+                obs = self._apply_eval_command_to_obs(obs)
+            hidden_states = None
+            if getattr(self.algorithm.actor_critic, "is_recurrent", False):
+                current_hidden = self.algorithm.actor_critic.get_hidden_states()
+                if current_hidden is None or current_hidden[0].shape[1] != obs.shape[0]:
+                    self.algorithm.actor_critic._init_hidden_states(obs.shape[0], obs.device, obs.dtype)
+                    current_hidden = self.algorithm.actor_critic.get_hidden_states()
+                hidden_states = tuple(state.detach().clone() for state in current_hidden)
+
             actions = self.algorithm.actor_critic.act(obs)
             values = self.algorithm.actor_critic.evaluate(critic_obs)
             log_probs = self.algorithm.actor_critic.get_actions_log_prob(actions)
@@ -151,6 +213,7 @@ class Agent(BaseAgent):
                 action_std,
                 obs.detach(),
                 critic_obs.detach(),
+                hidden_states,
             )
 
     def save_model(self, path=None, id="1"):
@@ -187,7 +250,62 @@ class Agent(BaseAgent):
         else:
             self._load_model_partial(self.model, pretrained, model_file_path)
 
+        self._enforce_action_std_bounds()
         self.cur_model_name = model_file_path
+
+    def _enforce_action_std_bounds(self):
+        min_std_cfg = getattr(self.stage, "min_normalized_std", None)
+        max_std_cfg = getattr(self.stage, "max_normalized_std", None)
+        if min_std_cfg is None and max_std_cfg is None:
+            return
+
+        def _bound_std(std_tensor):
+            posinf_value = 1.0e6
+            if max_std_cfg is not None:
+                max_std = torch.tensor(max_std_cfg, device=self.device, dtype=std_tensor.dtype)
+                if max_std.shape == std_tensor.data.shape:
+                    posinf_value = float(torch.max(max_std).item())
+            bounded = torch.nan_to_num(
+                std_tensor.data,
+                nan=1.0,
+                posinf=posinf_value,
+                neginf=0.0,
+            )
+            if min_std_cfg is not None:
+                min_std = torch.tensor(min_std_cfg, device=self.device, dtype=std_tensor.dtype)
+                if min_std.shape == bounded.shape:
+                    bounded = torch.maximum(bounded, min_std)
+            if max_std_cfg is not None:
+                max_std = torch.tensor(max_std_cfg, device=self.device, dtype=std_tensor.dtype)
+                if max_std.shape == bounded.shape:
+                    bounded = torch.minimum(bounded, max_std)
+            std_tensor.data.copy_(bounded)
+
+        with torch.no_grad():
+            if hasattr(self.model, "std"):
+                _bound_std(self.model.std)
+                self.logger.info(
+                    f"[PPO] action std bounds enforced: min={min_std_cfg}, max={max_std_cfg}"
+                )
+            elif hasattr(self.model, "log_std"):
+                log_std = torch.nan_to_num(
+                    self.model.log_std.data,
+                    nan=0.0,
+                    posinf=0.0,
+                    neginf=0.0,
+                )
+                if min_std_cfg is not None:
+                    min_std = torch.tensor(min_std_cfg, device=self.device, dtype=log_std.dtype)
+                    if min_std.shape == log_std.shape:
+                        log_std = torch.maximum(log_std, torch.log(min_std))
+                if max_std_cfg is not None:
+                    max_std = torch.tensor(max_std_cfg, device=self.device, dtype=log_std.dtype)
+                    if max_std.shape == log_std.shape:
+                        log_std = torch.minimum(log_std, torch.log(max_std))
+                self.model.log_std.data.copy_(log_std)
+                self.logger.info(
+                    f"[PPO] log action std bounds enforced: min={min_std_cfg}, max={max_std_cfg}"
+                )
 
     def _load_model_partial(self, model, pretrained, model_file_path):
         """
@@ -204,6 +322,10 @@ class Agent(BaseAgent):
                 skipped_keys.append(key)
                 continue
 
+            if getattr(model, "is_recurrent", False) and key in {"actor.0.weight", "actor.0.bias"}:
+                skipped_keys.append(f"{key} (recurrent front-end)")
+                continue
+
             old_param = pretrained[key]
             new_param = current_state[key]
 
@@ -214,6 +336,18 @@ class Agent(BaseAgent):
                 with torch.no_grad():
                     new_param.zero_()
                     slices = tuple(slice(0, min(o, n)) for o, n in zip(old_param.shape, new_param.shape))
+                    if key == "actor.0.weight":
+                        base_cols = self.stage.num_proprio_obs + self.stage.num_scan
+                        slices = (
+                            slice(0, min(old_param.shape[0], new_param.shape[0])),
+                            slice(0, min(base_cols, old_param.shape[1], new_param.shape[1])),
+                        )
+                    elif key == "critic.0.weight":
+                        base_cols = self.stage.num_critic_observations - getattr(self.stage, "num_goal_obs", 0)
+                        slices = (
+                            slice(0, min(old_param.shape[0], new_param.shape[0])),
+                            slice(0, min(base_cols, old_param.shape[1], new_param.shape[1])),
+                        )
                     new_param[slices] = old_param[slices]
                 partial_keys.append(f"{key} {list(old_param.shape)}→{list(new_param.shape)}")
 
