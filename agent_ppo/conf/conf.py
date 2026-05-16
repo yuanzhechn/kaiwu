@@ -73,7 +73,6 @@ class NavConfig(StageConfig):
 
     name = "nav"
     task_type = "track"
-    num_goal_obs = 4
 
     # --- Override training hyperparameters for navigation fine-tuning ---
     lr = 1e-4

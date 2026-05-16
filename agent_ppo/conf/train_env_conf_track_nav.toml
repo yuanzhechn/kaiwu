@@ -51,7 +51,7 @@ ang_vel_yaw = [-1.5, 1.5]
 weight = 5.0
 
 [rewards.approach_goal]
-weight = 6.0
+weight = 10.0
 
 [rewards.reach_goal]
 weight = 10.0
@@ -76,7 +76,7 @@ command_name = "base_velocity"
 
 # 避障 + 安全
 [rewards.obstacle_evasion]
-weight = -2.0
+weight = -4.0
 [rewards.obstacle_evasion.params]
 command_name = "base_velocity"
 
