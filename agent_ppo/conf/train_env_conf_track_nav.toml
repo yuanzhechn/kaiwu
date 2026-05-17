@@ -98,24 +98,24 @@ weight = -0.48
 weight = -7.5e-7
 
 [rewards.energy]
-weight = -2.0e-5
+weight = -6.0e-5
 
 [rewards.joint_torques]
-weight = -1.2e-4
+weight = -1.5e-4
 
 [rewards.dof_pos_limits]
 weight = -0.3
 
 [rewards.correct_base_height]
-weight = -0.45
+weight = -0.55
 [rewards.correct_base_height.params]
 target_height = 0.38
 
 [rewards.action_rate]
-weight = -0.016
+weight = -0.020
 
 [rewards.action_smoothness]
-weight = -0.016
+weight = -0.020
 
 [rewards.undesired_contacts]
 weight = -0.3
@@ -126,7 +126,7 @@ threshold = 1
 weight = -5.0
 
 [rewards.flat_orientation]
-weight = -1.35
+weight = -1.80
 
 [rewards.hip_to_default]
 weight = -0.15
@@ -200,14 +200,14 @@ std = 0.08
 min_command = 0.10
 
 [rewards.score_guidance]
-weight = 0.10
+weight = 0.45
 [rewards.score_guidance.params]
 command_name = "base_velocity"
 min_command = 0.15
 tracking_std = 0.35
-posture_std = 0.25
-power_scale = 60.0
-posture_weight = 0.70
+pose_scale = 5.0
+energy_scale = 0.01
+posture_weight = 0.67
 
 # -----------------------------------------------------------------------------
 # Pure RL navigation objective.
@@ -215,7 +215,7 @@ posture_weight = 0.70
 # 墙体相关奖励只在最后 maze 区域且扫描到连续墙时启用，避免把楼梯当墙绕开。
 # -----------------------------------------------------------------------------
 [rewards.forward_heading_velocity]
-weight = 0.8
+weight = 0.9
 [rewards.forward_heading_velocity.params]
 target_speed = 0.55
 max_reward = 1.0
@@ -226,12 +226,12 @@ weight = -2.5
 deadband = 0.03
 
 [rewards.goal_heading_alignment]
-weight = 1.0
+weight = 1.15
 [rewards.goal_heading_alignment.params]
 std = 0.75
 
 [rewards.goal_velocity_projection]
-weight = 2.5
+weight = 2.8
 [rewards.goal_velocity_projection.params]
 max_speed = 0.75
 
@@ -259,7 +259,7 @@ weight = 120.0
 threshold = 0.6
 
 [rewards.navigation_time]
-weight = -0.006
+weight = -0.010
 
 [rewards.maze_context_gate]
 weight = 0.0

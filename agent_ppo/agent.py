@@ -156,6 +156,8 @@ class Agent(BaseAgent):
             desired_kl=getattr(stage, "desired_kl", 0.01),
             num_mini_batches=stage.num_mini_batches,
             num_learning_epochs=stage.num_learning_epochs,
+            schedule=getattr(stage, "schedule", "adaptive"),
+            lr_warmup_steps=getattr(stage, "lr_warmup_steps", 0),
         )
 
     def exploit(self, list_obs_data):

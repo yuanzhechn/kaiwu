@@ -276,19 +276,41 @@ class RewardProcess(RewardProcessBase):
         )
         return commanded_to_move.float() * stillness
 
+    def _platform_pose_deviation(self):
+        """Per-step scorer pose deviation: |roll| + |pitch| from WXYZ quat."""
+        asset = self._get_robot_asset()
+        quat = asset.data.root_quat_w
+        qw, qx, qy, qz = quat[:, 0], quat[:, 1], quat[:, 2], quat[:, 3]
+
+        sinr_cosp = 2.0 * (qw * qx + qy * qz)
+        cosr_cosp = 1.0 - 2.0 * (qx * qx + qy * qy)
+        roll = torch.atan2(sinr_cosp, cosr_cosp)
+
+        sinp = 2.0 * (qw * qy - qz * qx)
+        pitch = torch.asin(torch.clamp(sinp, -1.0, 1.0))
+
+        deviation = torch.abs(roll) + torch.abs(pitch)
+        return torch.nan_to_num(deviation, nan=0.0, posinf=0.0, neginf=0.0)
+
     def _reward_score_guidance(
         self,
         command_name: str = "base_velocity",
         min_command: float = 0.15,
         tracking_std: float = 0.35,
-        posture_std: float = 0.25,
-        power_scale: float = 35.0,
-        posture_weight: float = 0.6,
+        posture_std=None,
+        power_scale=None,
+        posture_weight: float = 0.67,
+        pose_scale: float = 5.0,
+        energy_scale: float = 0.01,
     ):
-        """Small bounded bonus aligned with time, posture, and energy scores.
+        """Small bounded bonus aligned with platform pose and energy scores.
 
-        The tracking gate prevents the policy from earning the posture/energy bonus
-        by standing still when it has a movement command.
+        Platform scoring uses:
+          pose_score = exp(-5 * mean(|roll| + |pitch|))
+          energy_score = exp(-0.01 * mean(sum(|joint_vel| * |torque|)))
+
+        The velocity and movement gates prevent standing still from earning the
+        quality bonus during navigation training.
         """
         asset = self._get_robot_asset()
         cmd = self._tracking_command(command_name)
@@ -296,20 +318,24 @@ class RewardProcess(RewardProcessBase):
         cmd_xy = cmd[:, :2]
         actual_xy = asset.data.root_lin_vel_b[:, :2]
         cmd_speed = torch.linalg.norm(cmd_xy, dim=1)
+        actual_speed = torch.linalg.norm(actual_xy, dim=1)
         moving_cmd = cmd_speed > min_command
+        moving_gate = torch.clamp(actual_speed / max(min_command, 1e-6), min=0.0, max=1.0)
 
         vel_error = torch.sum(torch.square(cmd_xy - actual_xy), dim=1)
         tracking_score = torch.exp(-vel_error / max(tracking_std * tracking_std, 1e-6))
 
-        posture_error = torch.sum(torch.square(asset.data.projected_gravity_b[:, :2]), dim=1)
-        posture_score = torch.exp(-posture_error / max(posture_std * posture_std, 1e-6))
+        pose_deviation = self._platform_pose_deviation()
+        pose_score = torch.exp(-max(pose_scale, 1e-6) * pose_deviation)
 
         power = torch.sum(torch.abs(asset.data.applied_torque * asset.data.joint_vel), dim=1)
-        energy_score = torch.exp(-power / max(power_scale, 1e-6))
+        if energy_scale is None:
+            energy_scale = 1.0 / max(float(power_scale), 1e-6) if power_scale is not None else 0.01
+        energy_score = torch.exp(-max(float(energy_scale), 1e-9) * power)
 
         posture_weight = min(max(posture_weight, 0.0), 1.0)
-        score_hint = posture_weight * posture_score + (1.0 - posture_weight) * energy_score
-        return moving_cmd.float() * tracking_score * score_hint
+        score_hint = posture_weight * pose_score + (1.0 - posture_weight) * energy_score
+        return moving_cmd.float() * moving_gate * tracking_score * score_hint
 
     def _reward_feet_stumble(self):
         """Penalize feet hitting vertical surfaces (stair edges, walls).
