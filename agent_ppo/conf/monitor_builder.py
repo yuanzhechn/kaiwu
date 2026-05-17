@@ -1,85 +1,66 @@
 #!/usr/bin/env python3
 # -*- coding: UTF-8 -*-
 ###########################################################################
-# Copyright (c) 1998 - 2026 Tencent. All Rights Reserved.
+# Copyright © 1998 - 2026 Tencent. All Rights Reserved.
 ###########################################################################
 """
-Monitor panels for PPO locomotion training.
+Author: Tencent AI Arena Authors
 """
 
 from kaiwudrl.common.monitor.monitor_config_builder import MonitorConfigBuilder
 
 
-def _line_panel(builder, name, key):
-    return (
-        builder.add_panel(name=name, name_en=key, type="line")
-        .add_metric(metrics_name=key, expr=f"avg({key}{{}})")
-        .end_panel()
-    )
-
-
 def build_monitor():
     monitor = MonitorConfigBuilder()
 
-    config = monitor.title("Go2 standard locomotion")
-
-    config = config.add_group(group_name="Algorithm", group_name_en="algorithm")
-    for name, key in (
-        ("Total loss", "total_loss"),
-        ("Value loss", "value_loss"),
-        ("Policy loss", "policy_loss"),
-        ("Entropy loss", "entropy_loss"),
-        ("Learning rate", "learning_rate"),
-        ("Approx KL", "approx_kl"),
-        ("Clip fraction", "clip_fraction"),
-        ("Grad norm", "grad_norm"),
-        ("Explained variance", "explained_variance"),
-        ("Action std mean", "action_std_mean"),
-        ("Action std min", "action_std_min"),
-        ("Action std max", "action_std_max"),
-    ):
-        config = _line_panel(config, name, key)
-    config = config.end_group()
-
-    config = config.add_group(group_name="Platform score", group_name_en="reward_score")
-    for name, key in (
-        ("Total score", "total_score"),
-        ("Forward score", "forward_score"),
-        ("Time score", "step_score"),
-        ("Pose score", "pose_score"),
-        ("Energy score", "energy_score"),
-        ("Completed count", "completed_count"),
-        ("Abnormal count", "abnormal_count"),
-        ("Timeout count", "timeout_count"),
-        ("Average steps", "step_avg"),
-    ):
-        config = _line_panel(config, name, key)
-    config = config.end_group()
-
-    config = config.add_group(group_name="Reward", group_name_en="reward")
-    for name, key in (
-        ("Velocity tracking", "reward_track_lin_vel_xy"),
-        ("Yaw tracking", "reward_track_ang_vel_z"),
-        ("Forward velocity", "reward_forward_velocity"),
-        ("Forward progress", "reward_standard_forward_progress"),
-        ("Time pressure", "reward_standard_time_pressure"),
-        ("Pose quality", "reward_platform_pose_quality"),
-        ("Pose deviation", "reward_platform_pose_deviation"),
-        ("Energy", "reward_energy"),
-        ("Navigation time", "reward_navigation_time"),
-        ("Flat orientation", "reward_flat_orientation"),
-        ("Base height", "reward_correct_base_height"),
-        ("Action rate", "reward_action_rate"),
-        ("Joint torques", "reward_joint_torques"),
-        ("Joint acceleration", "reward_joint_acc"),
-        ("Feet air time", "reward_feet_air_time"),
-        ("Air-time variance", "reward_air_time_variance_penalty"),
-        ("Max foot air time", "reward_max_foot_air_time"),
-        ("Foot symmetry", "reward_foot_symmetry"),
-        ("Contact forces", "reward_feet_contact_forces"),
-        ("Termination", "reward_termination"),
-    ):
-        config = _line_panel(config, name, key)
-    config = config.end_group()
-
-    return config.build()
+    config_dict = (
+        monitor.title("四足机器人导航")
+        # ==============================================================
+        # Group 1: Algorithm training loss metrics
+        # ==============================================================
+        .add_group(group_name="算法指标", group_name_en="algorithm")
+        .add_panel(name="总损失", name_en="total_loss", type="line")
+            .add_metric(metrics_name="total_loss", expr="avg(total_loss{})")
+            .end_panel()
+        .add_panel(name="价值损失", name_en="value_loss", type="line")
+            .add_metric(metrics_name="value_loss", expr="avg(value_loss{})")
+            .end_panel()
+        .add_panel(name="策略损失", name_en="policy_loss", type="line")
+            .add_metric(metrics_name="policy_loss", expr="avg(policy_loss{})")
+            .end_panel()
+        .add_panel(name="熵损失", name_en="entropy_loss", type="line")
+            .add_metric(metrics_name="entropy_loss", expr="avg(entropy_loss{})")
+            .end_panel()
+        .end_group()
+        # ==============================================================
+        # Group 2: Reward metrics
+        # ==============================================================
+        .add_group(group_name="奖励指标", group_name_en="reward")
+        .add_panel(name="线速度跟踪奖励", name_en="reward_track_lin_vel_xy", type="line")
+            .add_metric(metrics_name="reward_track_lin_vel_xy",
+                        expr="avg(reward_track_lin_vel_xy{})")
+            .end_panel()
+        .add_panel(name="步态腾空奖励", name_en="reward_feet_air_time", type="line")
+            .add_metric(metrics_name="reward_feet_air_time",
+                        expr="avg(reward_feet_air_time{})")
+            .end_panel()
+        .add_panel(name="接近目标奖励", name_en="reward_approach_goal", type="line")
+            .add_metric(metrics_name="reward_approach_goal",
+                        expr="avg(reward_approach_goal{})")
+            .end_panel()
+        .add_panel(name="到达目标奖励", name_en="reward_reach_goal", type="line")
+            .add_metric(metrics_name="reward_reach_goal",
+                        expr="avg(reward_reach_goal{})")
+            .end_panel()
+        .add_panel(name="步态对称惩罚", name_en="reward_air_time_variance_penalty", type="line")
+            .add_metric(metrics_name="reward_air_time_variance_penalty",
+                        expr="avg(reward_air_time_variance_penalty{})")
+            .end_panel()
+        .add_panel(name="避障奖励", name_en="reward_obstacle_evasion", type="line")
+            .add_metric(metrics_name="reward_obstacle_evasion",
+                        expr="avg(reward_obstacle_evasion{})")
+            .end_panel()
+        .end_group()
+        .build()
+    )
+    return config_dict

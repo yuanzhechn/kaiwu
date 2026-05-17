@@ -225,8 +225,7 @@ def report_monitor_data(ep_infos, reward_keys, agent, monitor, episode, storage_
     if ep_infos:
         metrics = _collect_episode_metrics(ep_infos, reward_keys, agent.device)
         monitor_data.update(metrics)
-        reward_term_keys = [key for key in reward_keys if key.startswith("reward_")]
-        monitor_data["episode_reward"] = sum(monitor_data.get(key, 0) for key in reward_term_keys)
+        monitor_data["episode_reward"] = sum(monitor_data.get(key, 0) for key in reward_keys)
 
     monitor.put_data({os.getpid(): monitor_data})
 

@@ -115,11 +115,7 @@ class AlgorithmPPO:
         # 标准差下限（防止标准差变为负值或过小）
         from agent_ppo.conf.conf import Config
 
-        stage = Config.CURRENT
-        self.min_std = torch.tensor(stage.min_normalized_std, device=device)
-        self.adaptive_lr_min = getattr(stage, "adaptive_lr_min", 1.0e-5)
-        self.adaptive_lr_max = getattr(stage, "adaptive_lr_max", 1.0e-3)
-        self.adaptive_lr_step = getattr(stage, "adaptive_lr_step", 1.5)
+        self.min_std = torch.tensor(Config.CURRENT.min_normalized_std, device=device)
 
         # Training state
         # 训练状态
@@ -230,11 +226,6 @@ class AlgorithmPPO:
         mean_value_loss = 0
         mean_surrogate_loss = 0
         mean_entropy_loss = 0
-        mean_approx_kl = 0
-        mean_clip_fraction = 0
-        mean_grad_norm = 0
-        mean_explained_variance = 0
-        update_count = 0
 
         # Get mini-batch generator
         # 获取mini-batch生成器
@@ -281,25 +272,6 @@ class AlgorithmPPO:
             # 获取分布参数
             mu_batch = self.actor_critic.action_mean
             sigma_batch = self.actor_critic.action_std
-            old_log_prob = torch.squeeze(old_actions_log_prob_batch)
-            log_ratio = actions_log_prob_batch - old_log_prob
-            ratio = torch.exp(log_ratio)
-            approx_kl = ((ratio - 1.0) - log_ratio).mean()
-            clip_fraction = ((ratio - 1.0).abs() > self.clip_param).float().mean()
-            approx_kl_finite = torch.isfinite(approx_kl).item()
-
-            if (
-                self.desired_kl is not None
-                and approx_kl_finite
-                and approx_kl.item() > self.desired_kl * 4.0
-            ):
-                if self.logger:
-                    self.logger.warning(
-                        f"[PPO] KL spike at step {self.train_step}, mini-batch {sample_idx}: "
-                        f"approx_kl={approx_kl.item():.6f}, desired_kl={self.desired_kl:.6f}. "
-                        "Stopping this PPO epoch early."
-                    )
-                break
 
             # Adaptive learning rate
             # 自适应学习率
@@ -308,7 +280,7 @@ class AlgorithmPPO:
             # Compute losses
             # 计算损失
             surrogate_loss = self._compute_surrogate_loss(
-                actions_log_prob_batch, old_actions_log_prob_batch, advantages_batch, ratio=ratio
+                actions_log_prob_batch, old_actions_log_prob_batch, advantages_batch
             )
             value_loss = self._compute_value_loss(value_batch, returns_batch, target_values_batch)
 
@@ -349,7 +321,7 @@ class AlgorithmPPO:
                 self.optimizer.zero_grad()
                 continue
 
-            grad_norm = nn.utils.clip_grad_norm_(self.actor_critic.parameters(), self.max_grad_norm)
+            nn.utils.clip_grad_norm_(self.actor_critic.parameters(), self.max_grad_norm)
             self.optimizer.step()
 
             # Clamp action std: replace NaN/Inf, then enforce [min_std, 1e6]
@@ -372,39 +344,17 @@ class AlgorithmPPO:
             mean_surrogate_loss += sl if not (sl != sl) else 0.0
             mean_value_loss += vl if not (vl != vl) else 0.0
             mean_entropy_loss += el if not (el != el) else 0.0
-            mean_approx_kl += approx_kl.item() if approx_kl_finite else 0.0
-            mean_clip_fraction += clip_fraction.item() if torch.isfinite(clip_fraction).item() else 0.0
-            mean_grad_norm += grad_norm.item() if torch.isfinite(grad_norm).item() else 0.0
-            returns_var = returns_batch.detach().var()
-            if torch.isfinite(returns_var).item() and returns_var.item() > 1e-8:
-                explained_variance = 1.0 - (returns_batch.detach() - value_batch.detach()).var() / returns_var
-                mean_explained_variance += (
-                    explained_variance.item() if torch.isfinite(explained_variance).item() else 0.0
-                )
-            update_count += 1
 
         # Average losses
         # 平均损失
-        num_updates = max(update_count, 1)
+        num_updates = self.num_learning_epochs * self.num_mini_batches
         mean_value_loss /= num_updates
         mean_surrogate_loss /= num_updates
         mean_entropy_loss /= num_updates
-        mean_approx_kl /= num_updates
-        mean_clip_fraction /= num_updates
-        mean_grad_norm /= num_updates
-        mean_explained_variance /= num_updates
 
         # Report metrics
         # 上报指标
-        self._report_training_metrics(
-            mean_surrogate_loss,
-            mean_value_loss,
-            mean_entropy_loss,
-            mean_approx_kl,
-            mean_clip_fraction,
-            mean_grad_norm,
-            mean_explained_variance,
-        )
+        self._report_training_metrics(mean_surrogate_loss, mean_value_loss, mean_entropy_loss)
 
         self.train_step += 1
         return mean_surrogate_loss, mean_value_loss, mean_entropy_loss
@@ -434,9 +384,9 @@ class AlgorithmPPO:
             kl_mean = torch.mean(kl)
 
             if kl_mean > self.desired_kl * 2.0:
-                self.learning_rate = max(self.adaptive_lr_min, self.learning_rate / self.adaptive_lr_step)
+                self.learning_rate = max(1e-5, self.learning_rate / 1.5)
             elif kl_mean < self.desired_kl / 2.0 and kl_mean > 0.0:
-                self.learning_rate = min(self.adaptive_lr_max, self.learning_rate * self.adaptive_lr_step)
+                self.learning_rate = min(1e-2, self.learning_rate * 1.5)
 
             for param_group in self.optimizer.param_groups:
                 param_group["lr"] = self.learning_rate
@@ -446,14 +396,12 @@ class AlgorithmPPO:
         actions_log_prob_batch: torch.Tensor,
         old_actions_log_prob_batch: torch.Tensor,
         advantages_batch: torch.Tensor,
-        ratio: torch.Tensor = None,
     ) -> torch.Tensor:
         """
         Compute PPO surrogate loss with clipping
         计算带裁剪的PPO替代损失
         """
-        if ratio is None:
-            ratio = torch.exp(actions_log_prob_batch - torch.squeeze(old_actions_log_prob_batch))
+        ratio = torch.exp(actions_log_prob_batch - torch.squeeze(old_actions_log_prob_batch))
         surrogate = -torch.squeeze(advantages_batch) * ratio
         surrogate_clipped = -torch.squeeze(advantages_batch) * torch.clamp(
             ratio, 1.0 - self.clip_param, 1.0 + self.clip_param
@@ -493,10 +441,6 @@ class AlgorithmPPO:
         mean_surrogate_loss: float,
         mean_value_loss: float,
         mean_entropy_loss: float,
-        mean_approx_kl: float,
-        mean_clip_fraction: float,
-        mean_grad_norm: float,
-        mean_explained_variance: float,
     ):
         """
         Report training metrics to monitor
@@ -504,30 +448,12 @@ class AlgorithmPPO:
         """
         now = time.time()
         if now - self.last_report_monitor_time >= 60:
-            std = getattr(self.actor_critic, "std", None)
-            if std is not None:
-                std_data = std.detach()
-                action_std_mean = std_data.mean().item()
-                action_std_min = std_data.min().item()
-                action_std_max = std_data.max().item()
-            else:
-                action_std_mean = 0.0
-                action_std_min = 0.0
-                action_std_max = 0.0
-
             monitor_data = {
                 "policy_loss": mean_surrogate_loss,
                 "value_loss": mean_value_loss,
                 "entropy_loss": mean_entropy_loss,
                 "total_loss": mean_surrogate_loss + mean_value_loss + mean_entropy_loss,
                 "learning_rate": self.learning_rate,
-                "approx_kl": mean_approx_kl,
-                "clip_fraction": mean_clip_fraction,
-                "grad_norm": mean_grad_norm,
-                "explained_variance": mean_explained_variance,
-                "action_std_mean": action_std_mean,
-                "action_std_min": action_std_min,
-                "action_std_max": action_std_max,
             }
             if self.monitor:
                 self.monitor.put_data({os.getpid(): monitor_data})
