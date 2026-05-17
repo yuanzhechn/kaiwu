@@ -15,7 +15,7 @@ num_rows = 10
 num_cols = 20
 difficulty_range = [0.0, 1.0]
 curriculum = true
-max_init_terrain_level = 3
+max_init_terrain_level = 1
 
 [terrain.standard.pyramid_slope]
 proportion = 0.15
@@ -32,12 +32,12 @@ proportion = 0.1
 enable_domain_rand = true
 randomize_friction = true
 friction_range = [0.3, 1.5]
-push_robots = true
+push_robots = false
 push_interval_s = 15
 max_push_vel_xy = 0.5
 
 [noise]
-add_noise = true
+add_noise = false
 
 [init_state]
 pos = [0.0, 0.0, 0.35]
@@ -47,13 +47,13 @@ resampling_time = [2.0, 4.0]
 
 [commands.limit]
 lin_vel_x = [0.0, 1.0]
-lin_vel_y = [-0.5, 0.5]
-ang_vel_z = [-1.0, 1.0]
+lin_vel_y = [-0.2, 0.2]
+ang_vel_z = [-0.8, 0.8]
 
 [commands.ranges]
-lin_vel_x = [0.3, 0.6]
-lin_vel_y = [-0.2, 0.2]
-ang_vel_yaw = [-0.5, 0.5]
+lin_vel_x = [0.35, 0.65]
+lin_vel_y = [-0.1, 0.1]
+ang_vel_yaw = [-0.3, 0.3]
 
 
 # =====================================================================
@@ -63,40 +63,60 @@ ang_vel_yaw = [-0.5, 0.5]
 
 # --- 主目标：速度跟踪 ---
 [rewards.track_lin_vel_xy]
-weight = 3.0
+weight = 2.0
 [rewards.track_lin_vel_xy.params]
 std = 0.25
 command_name = "base_velocity"
 
 [rewards.track_ang_vel_z]
-weight = 1.0
+weight = 0.35
 [rewards.track_ang_vel_z.params]
 std = 0.25
 command_name = "base_velocity"
 
 # --- 密集前进信号（带姿态门控）---
 [rewards.forward_velocity]
-weight = 1.0
+weight = 1.2
+
+[rewards.standard_forward_progress]
+weight = 6.0
+
+[rewards.standard_time_pressure]
+weight = -0.004
+[rewards.standard_time_pressure.params]
+traverse_distance = 3.9
+
+[rewards.platform_pose_quality]
+weight = 0.35
+
+[rewards.platform_pose_deviation]
+weight = -0.45
+
+[rewards.energy]
+weight = -2.5e-5
+
+[rewards.navigation_time]
+weight = -0.001
 
 # --- 步态对称 ---
 [rewards.air_time_variance_penalty]
-weight = -3.0
+weight = -2.0
 
 # --- 防惰性腿：离地超 0.8s 扣（给楼梯留 0.5-0.8s 抬腿窗口）---
 [rewards.max_foot_air_time]
-weight = -3.0
+weight = -2.0
 [rewards.max_foot_air_time.params]
 threshold = 0.8
 
 # --- 左右对称 ---
 [rewards.foot_symmetry]
-weight = -2.0
+weight = -1.2
 [rewards.foot_symmetry.params]
 max_diff = 0.2
 
 # --- trot 步态 ---
 [rewards.trot_gait]
-weight = -1.0
+weight = -0.8
 
 # --- 髋关节回默认（放轻，抬腿需要屈髋）---
 [rewards.hip_to_default]
@@ -110,6 +130,26 @@ weight = -0.3
 [rewards.joint_acc]
 weight = -1.0e-6
 
+[rewards.action_rate]
+weight = -0.01
+
+[rewards.joint_torques]
+weight = -4.0e-5
+
+[rewards.flat_orientation]
+weight = -0.8
+
+[rewards.ang_vel_xy]
+weight = -0.08
+
+[rewards.correct_base_height]
+weight = -0.8
+[rewards.correct_base_height.params]
+target_height = 0.38
+
+[rewards.termination]
+weight = -3.0
+
 # --- 关节回默认：放轻 ---
 [rewards.joint_position_penalty]
 weight = -0.1
@@ -119,7 +159,7 @@ velocity_threshold = 0.1
 
 # --- 脚部质量 ---
 [rewards.feet_air_time]
-weight = 0.5
+weight = 0.25
 [rewards.feet_air_time.params]
 command_name = "base_velocity"
 threshold = 0.1
@@ -130,7 +170,7 @@ weight = -0.05
 base_height_target = 0.38
 
 [rewards.feet_contact_forces]
-weight = -0.01
+weight = -0.005
 [rewards.feet_contact_forces.params]
 max_force = 147.0
 
@@ -151,9 +191,9 @@ weight = -0.1
 
 # --- 到达目标 + 接近目标 ---
 [rewards.approach_goal]
-weight = 2.0
+weight = 0.0
 
 [rewards.reach_goal]
-weight = 10.0
+weight = 0.0
 [rewards.reach_goal.params]
 threshold = 0.6

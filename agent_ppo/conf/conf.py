@@ -57,6 +57,13 @@ class StageConfig:
     num_steps_per_env = 48
     min_normalized_std = [0.05, 0.02, 0.05] * 4
     entropy_coef = 0.01
+    clip_param = 0.2
+    desired_kl = 0.01
+    schedule = "adaptive"
+    max_grad_norm = 0.5
+    adaptive_lr_min = 1.0e-5
+    adaptive_lr_max = 1.0e-3
+    adaptive_lr_step = 1.5
 
     # --- Saving
     # 保存 ---
@@ -97,8 +104,11 @@ class LocomotionConfig(StageConfig):
 
     name = "locomotion"
     task_type = "standard"
-    min_normalized_std = [0.02, 0.01, 0.02] * 4
-    entropy_coef = 0.005
+    num_steps_per_env = 64
+    min_normalized_std = [0.05, 0.03, 0.05] * 4
+    entropy_coef = 0.01
+    desired_kl = 0.008
+    adaptive_lr_max = 6.0e-4
 
 
 class Config:
