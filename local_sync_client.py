@@ -64,7 +64,7 @@ PROXY_COOKIE_NAME_ALIASES = ("kaiwu-token", "kaiwu_token")
 # USER_PROXY_COOKIE = "你的 kaiwu-token Cookie Value"
 # USER_PROXY_COOKIE = "kaiwu-token=..."
 # USER_PROXY_COOKIE = "DXUSS=...; Hm_lvt_xxx=...; kaiwu-token=...; select_lang=zh"
-USER_PROXY_COOKIE = "eyJhbGciOiJIUzUxMiIsInR5cCI6IkpXVCJ9.eyJleHAiOjE3NzkwMTgwOTcuNDM3ODEsImlhdCI6MTc3ODQxMzI5Ny40Mzc4MSwiaXNzIjoia2Fpd3UiLCJjdXN0b20iOjQ0NDg0fQ.OgtRZmaJBO4OvARQHpg43E7avAYRXaUN4ibp3WIbDFeSYDdai_zitMnKIAcakN33baw3N76xwZjPHi36lqt-xw"
+USER_PROXY_COOKIE = "eyJhbGciOiJIUzUxMiIsInR5cCI6IkpXVCJ9.eyJleHAiOjE3Nzk2MjI5MTQuNjc0NjUyOCwiaWF0IjoxNzc5MDE4MTE0LjY3NDY1MjgsImlzcyI6ImthaXd1IiwiY3VzdG9tIjo0NDQ4NH0.NKzDhvPNiVCXsgEqCqEAB8JXDXlzRh2g9hbHVfWGN5lv3ZCyj4_PM_XjzdjVnuFUWF41c-W-OzYhKTGjMlQVJg"
 
 
 class TencentProxyAuthError(RuntimeError):

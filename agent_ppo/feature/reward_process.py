@@ -292,6 +292,16 @@ class RewardProcess(RewardProcessBase):
         deviation = torch.abs(roll) + torch.abs(pitch)
         return torch.nan_to_num(deviation, nan=0.0, posinf=0.0, neginf=0.0)
 
+    def _platform_energy(self):
+        """Per-step scorer energy: sum(|joint_vel| * |applied_torque|)."""
+        asset = self._get_robot_asset()
+        energy = torch.sum(torch.abs(asset.data.applied_torque * asset.data.joint_vel), dim=1)
+        return torch.nan_to_num(energy, nan=0.0, posinf=0.0, neginf=0.0)
+
+    def _reward_platform_pose_deviation(self):
+        """Direct penalty term for the platform pose-score numerator."""
+        return self._platform_pose_deviation()
+
     def _reward_score_guidance(
         self,
         command_name: str = "base_velocity",
@@ -328,7 +338,7 @@ class RewardProcess(RewardProcessBase):
         pose_deviation = self._platform_pose_deviation()
         pose_score = torch.exp(-max(pose_scale, 1e-6) * pose_deviation)
 
-        power = torch.sum(torch.abs(asset.data.applied_torque * asset.data.joint_vel), dim=1)
+        power = self._platform_energy()
         if energy_scale is None:
             energy_scale = 1.0 / max(float(power_scale), 1e-6) if power_scale is not None else 0.01
         energy_score = torch.exp(-max(float(energy_scale), 1e-9) * power)
@@ -336,6 +346,71 @@ class RewardProcess(RewardProcessBase):
         posture_weight = min(max(posture_weight, 0.0), 1.0)
         score_hint = posture_weight * pose_score + (1.0 - posture_weight) * energy_score
         return moving_cmd.float() * moving_gate * tracking_score * score_hint
+
+    def _reward_platform_quality_terminal(
+        self,
+        threshold: float = 0.6,
+        pose_scale: float = 5.0,
+        energy_scale: float = 0.01,
+        time_weight: float = 0.4,
+        pose_weight: float = 0.4,
+        energy_weight: float = 0.2,
+    ):
+        """Terminal bonus that mirrors the platform Track score on completion.
+
+        The dense terms shape every step, while this terminal term ranks finished
+        episodes by the same quality mixture used by the scorer:
+        0.4*time_score + 0.4*pose_score + 0.2*energy_score.
+        """
+        num_envs = self.env.num_envs
+        device = self.env.device
+        if (
+            not hasattr(self.env, "_platform_quality_pose_accum")
+            or self.env._platform_quality_pose_accum.shape[0] != num_envs
+        ):
+            self.env._platform_quality_pose_accum = torch.zeros(num_envs, device=device)
+            self.env._platform_quality_energy_accum = torch.zeros(num_envs, device=device)
+            self.env._platform_quality_steps = torch.zeros(num_envs, device=device)
+            self.env._platform_quality_emitted = torch.zeros(num_envs, dtype=torch.bool, device=device)
+
+        self.env._platform_quality_pose_accum += self._platform_pose_deviation()
+        self.env._platform_quality_energy_accum += self._platform_energy()
+        self.env._platform_quality_steps += 1.0
+
+        if not hasattr(self.env, "goal_positions") or self.env.goal_positions is None:
+            return torch.zeros(num_envs, device=device)
+
+        robot = self._get_robot_asset()
+        dist = torch.norm(self.env.goal_positions[:, :2] - robot.data.root_pos_w[:, :2], dim=1)
+        complete_now = (dist < threshold) & ~self.env._platform_quality_emitted
+
+        steps = torch.clamp(self.env._platform_quality_steps, min=1.0)
+        max_steps = getattr(self.env, "max_episode_length", None)
+        if max_steps is None:
+            max_steps = getattr(getattr(self.env, "cfg", None), "episode_length_s", 120.0) * 50.0
+        max_steps = max(float(max_steps), 1.0)
+
+        mean_pose = self.env._platform_quality_pose_accum / steps
+        mean_energy = self.env._platform_quality_energy_accum / steps
+        time_score = torch.clamp(1.0 - steps / max_steps, min=0.0, max=1.0)
+        pose_score = torch.exp(-max(pose_scale, 1e-6) * mean_pose)
+        energy_score = torch.exp(-max(energy_scale, 1e-9) * mean_energy)
+        quality = time_weight * time_score + pose_weight * pose_score + energy_weight * energy_score
+
+        reward = torch.where(complete_now, quality, torch.zeros_like(quality))
+        self.env._platform_quality_emitted |= complete_now
+
+        try:
+            done = self.env.termination_manager.terminated | self.env.termination_manager.time_outs
+            if done.any():
+                self.env._platform_quality_pose_accum[done] = 0.0
+                self.env._platform_quality_energy_accum[done] = 0.0
+                self.env._platform_quality_steps[done] = 0.0
+                self.env._platform_quality_emitted[done] = False
+        except Exception:
+            pass
+
+        return reward
 
     def _reward_feet_stumble(self):
         """Penalize feet hitting vertical surfaces (stair edges, walls).

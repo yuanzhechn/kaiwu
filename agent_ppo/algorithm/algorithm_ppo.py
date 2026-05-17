@@ -46,6 +46,9 @@ class AlgorithmPPO:
         desired_kl: float = 0.01,
         schedule: str = "adaptive",
         lr_warmup_steps: int = 0,
+        adaptive_lr_min: float = 1e-5,
+        adaptive_lr_max: float = 1e-2,
+        adaptive_lr_step: float = 1.5,
         **kwargs,
     ):
         """
@@ -91,6 +94,12 @@ class AlgorithmPPO:
             schedule: 学习率调度策略（"adaptive"或"fixed"）
             lr_warmup_steps: Number of PPO updates used to linearly warm up LR
             lr_warmup_steps: 学习率线性 warmup 的 PPO 更新步数
+            adaptive_lr_min: Lower bound for adaptive learning rate
+            adaptive_lr_min: 自适应学习率下限
+            adaptive_lr_max: Upper bound for adaptive learning rate
+            adaptive_lr_max: 自适应学习率上限
+            adaptive_lr_step: Multiplicative factor for adaptive LR changes
+            adaptive_lr_step: 自适应学习率增减倍数
         """
         self.device = device
         self.actor_critic = model
@@ -115,6 +124,9 @@ class AlgorithmPPO:
         self.desired_kl = desired_kl
         self.schedule = schedule
         self.lr_warmup_steps = max(0, int(lr_warmup_steps))
+        self.adaptive_lr_min = float(adaptive_lr_min)
+        self.adaptive_lr_max = float(adaptive_lr_max)
+        self.adaptive_lr_step = max(float(adaptive_lr_step), 1.01)
 
         # Std clamp keeps exploration useful but bounded. Without the upper
         # bound a high entropy run can keep inflating std and destroy gait.
@@ -130,6 +142,8 @@ class AlgorithmPPO:
         # 训练状态
         self.train_step = 0
         self.last_report_monitor_time = 0
+        self.last_approx_kl = 0.0
+        self.last_clip_fraction = 0.0
         if self.lr_warmup_steps > 0:
             self._set_learning_rate(self.base_learning_rate / float(self.lr_warmup_steps))
 
@@ -253,6 +267,8 @@ class AlgorithmPPO:
         mean_value_loss = 0
         mean_surrogate_loss = 0
         mean_entropy_loss = 0
+        mean_approx_kl = 0
+        mean_clip_fraction = 0
 
         self._apply_lr_warmup()
 
@@ -301,6 +317,13 @@ class AlgorithmPPO:
             # Get action log probabilities
             # 获取动作对数概率
             actions_log_prob_batch = self.actor_critic.get_actions_log_prob(actions_batch)
+            log_prob_delta = actions_log_prob_batch - torch.squeeze(old_actions_log_prob_batch)
+            ratio = torch.exp(log_prob_delta)
+            with torch.no_grad():
+                approx_kl = torch.mean((ratio - 1.0) - log_prob_delta)
+                clip_fraction = torch.mean(
+                    (torch.abs(ratio - 1.0) > self.clip_param).float()
+                )
 
             # Get entropy
             # 获取熵
@@ -393,9 +416,13 @@ class AlgorithmPPO:
             sl = surrogate_loss.item()
             vl = value_loss.item()
             el = entropy_batch.mean().item()
+            kl_item = approx_kl.item()
+            clip_item = clip_fraction.item()
             mean_surrogate_loss += sl if not (sl != sl) else 0.0
             mean_value_loss += vl if not (vl != vl) else 0.0
             mean_entropy_loss += el if not (el != el) else 0.0
+            mean_approx_kl += kl_item if not (kl_item != kl_item) else 0.0
+            mean_clip_fraction += clip_item if not (clip_item != clip_item) else 0.0
 
         # Average losses
         # 平均损失
@@ -403,6 +430,8 @@ class AlgorithmPPO:
         mean_value_loss /= num_updates
         mean_surrogate_loss /= num_updates
         mean_entropy_loss /= num_updates
+        self.last_approx_kl = mean_approx_kl / num_updates
+        self.last_clip_fraction = mean_clip_fraction / num_updates
 
         # Report metrics
         # 上报指标
@@ -438,9 +467,9 @@ class AlgorithmPPO:
             kl_mean = torch.mean(kl)
 
             if kl_mean > self.desired_kl * 2.0:
-                self.learning_rate = max(1e-5, self.learning_rate / 1.5)
+                self.learning_rate = max(self.adaptive_lr_min, self.learning_rate / self.adaptive_lr_step)
             elif kl_mean < self.desired_kl / 2.0 and kl_mean > 0.0:
-                self.learning_rate = min(1e-2, self.learning_rate * 1.5)
+                self.learning_rate = min(self.adaptive_lr_max, self.learning_rate * self.adaptive_lr_step)
 
             self._set_learning_rate(self.learning_rate)
 
@@ -507,7 +536,18 @@ class AlgorithmPPO:
                 "entropy_loss": mean_entropy_loss,
                 "total_loss": mean_surrogate_loss + mean_value_loss + mean_entropy_loss,
                 "learning_rate": self.learning_rate,
+                "approx_kl": self.last_approx_kl,
+                "clip_fraction": self.last_clip_fraction,
             }
+            if hasattr(self.actor_critic, "std"):
+                std = self.actor_critic.std.detach()
+                monitor_data.update(
+                    {
+                        "action_std_min": torch.min(std).item(),
+                        "action_std_mean": torch.mean(std).item(),
+                        "action_std_max": torch.max(std).item(),
+                    }
+                )
             if self.monitor:
                 self.monitor.put_data({os.getpid(): monitor_data})
 

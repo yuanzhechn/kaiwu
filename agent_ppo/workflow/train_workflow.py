@@ -539,6 +539,26 @@ def _aggregate_metrics(generic_metrics):
     return aggregated
 
 
+def _is_episode_metric_key(key):
+    """Limit ep_info aggregation to reward and scorer metrics shown in monitor."""
+    key = str(key)
+    if key.startswith("reward_"):
+        return True
+    scorer_prefixes = (
+        "completed_count",
+        "abnormal_count",
+        "timeout_count",
+        "total_score",
+        "step_score",
+        "forward_score",
+        "pose_score",
+        "energy_score",
+        "step_",
+        "max_segment_reached",
+    )
+    return key.startswith(scorer_prefixes)
+
+
 def _collect_episode_metrics(ep_infos, reward_keys, device):
     """Collect metrics from episode infos.
 
@@ -546,6 +566,8 @@ def _collect_episode_metrics(ep_infos, reward_keys, device):
     generic_metrics = defaultdict(list)
     for ep_info in ep_infos:
         for key in reward_keys:
+            if not _is_episode_metric_key(key):
+                continue
             metric_value = _extract_metric_value(ep_info, key, device)
             generic_metrics[key].append(metric_value)
     return _aggregate_metrics(generic_metrics)
@@ -584,7 +606,9 @@ def report_monitor_data(ep_infos, reward_keys, agent, monitor, episode, storage_
         for key, value in metrics.items():
             if key not in monitor_data:
                 monitor_data[key] = value
-        monitor_data["episode_reward"] = sum(monitor_data.get(key, 0) for key in reward_keys)
+        monitor_data["episode_reward"] = sum(
+            monitor_data.get(key, 0) for key in reward_keys if str(key).startswith("reward_")
+        )
 
     logger = getattr(agent, "logger", None)
     if logger is not None:

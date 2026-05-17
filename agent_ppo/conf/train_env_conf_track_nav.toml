@@ -52,12 +52,12 @@ pos = [0.0, 0.0, 0.35]
 resampling_time = [2.5, 4.0]
 
 [commands.limit]
-lin_vel_x = [0.0, 0.8]
+lin_vel_x = [0.0, 0.75]
 lin_vel_y = [-0.0, 0.0]
-ang_vel_z = [-1.2, 1.2]
+ang_vel_z = [-1.0, 1.0]
 
 [commands.ranges]
-lin_vel_x = [0.45, 0.65]
+lin_vel_x = [0.40, 0.58]
 lin_vel_y = [0.0, 0.0]
 ang_vel_yaw = [0.0, 0.0]
 
@@ -70,16 +70,16 @@ enabled = false
 # The maze policy should not chase those random commands; it uses goal + scan
 # for navigation and sees this stable forward command as a gait anchor.
 eval_command_override = true
-eval_command = [0.55, 0.0, 0.0]
+eval_command = [0.50, 0.0, 0.0]
 
 # -----------------------------------------------------------------------------
 # Locomotion preservation: keep enough of the old walking objective so the
 # pretrained model does not forget stable gait while learning navigation.
 # -----------------------------------------------------------------------------
 [rewards.track_lin_vel_xy]
-weight = 1.2
+weight = 0.95
 [rewards.track_lin_vel_xy.params]
-std = 0.25
+std = 0.30
 command_name = "base_velocity"
 
 [rewards.track_ang_vel_z]
@@ -95,27 +95,27 @@ weight = -0.52
 weight = -0.48
 
 [rewards.joint_acc]
-weight = -7.5e-7
+weight = -1.0e-6
 
 [rewards.energy]
-weight = -6.0e-5
+weight = -1.2e-4
 
 [rewards.joint_torques]
-weight = -1.5e-4
+weight = -2.5e-4
 
 [rewards.dof_pos_limits]
 weight = -0.3
 
 [rewards.correct_base_height]
-weight = -0.55
+weight = -0.65
 [rewards.correct_base_height.params]
 target_height = 0.38
 
 [rewards.action_rate]
-weight = -0.020
+weight = -0.025
 
 [rewards.action_smoothness]
-weight = -0.020
+weight = -0.028
 
 [rewards.undesired_contacts]
 weight = -0.3
@@ -126,7 +126,7 @@ threshold = 1
 weight = -5.0
 
 [rewards.flat_orientation]
-weight = -1.80
+weight = -2.20
 
 [rewards.hip_to_default]
 weight = -0.15
@@ -156,7 +156,7 @@ cmd_threshold = 0.08
 still_speed_threshold = 0.12
 
 [rewards.feet_air_time]
-weight = 0.35
+weight = 0.25
 [rewards.feet_air_time.params]
 command_name = "base_velocity"
 threshold = 0.18
@@ -168,13 +168,13 @@ weight = -0.12
 weight = -0.04
 
 [rewards.dof_vel]
-weight = -4.8e-4
+weight = -6.5e-4
 
 [rewards.base_lateral_vel]
 weight = -0.35
 
 [rewards.air_time_variance_penalty]
-weight = -0.55
+weight = -0.75
 
 [rewards.feet_clearance]
 weight = 0.08
@@ -200,14 +200,27 @@ std = 0.08
 min_command = 0.10
 
 [rewards.score_guidance]
-weight = 0.45
+weight = 0.75
 [rewards.score_guidance.params]
 command_name = "base_velocity"
 min_command = 0.15
-tracking_std = 0.35
+tracking_std = 0.38
+pose_scale = 5.0
+energy_scale = 0.012
+posture_weight = 0.72
+
+[rewards.platform_pose_deviation]
+weight = -0.45
+
+[rewards.platform_quality_terminal]
+weight = 70.0
+[rewards.platform_quality_terminal.params]
+threshold = 0.6
 pose_scale = 5.0
 energy_scale = 0.01
-posture_weight = 0.67
+time_weight = 0.35
+pose_weight = 0.45
+energy_weight = 0.2
 
 # -----------------------------------------------------------------------------
 # Pure RL navigation objective.
@@ -215,9 +228,9 @@ posture_weight = 0.67
 # 墙体相关奖励只在最后 maze 区域且扫描到连续墙时启用，避免把楼梯当墙绕开。
 # -----------------------------------------------------------------------------
 [rewards.forward_heading_velocity]
-weight = 0.9
+weight = 0.55
 [rewards.forward_heading_velocity.params]
-target_speed = 0.55
+target_speed = 0.48
 max_reward = 1.0
 
 [rewards.backward_penalty]
@@ -226,14 +239,14 @@ weight = -2.5
 deadband = 0.03
 
 [rewards.goal_heading_alignment]
-weight = 1.15
+weight = 1.25
 [rewards.goal_heading_alignment.params]
 std = 0.75
 
 [rewards.goal_velocity_projection]
-weight = 2.8
+weight = 2.35
 [rewards.goal_velocity_projection.params]
-max_speed = 0.75
+max_speed = 0.65
 
 [rewards.goal_backtrack_penalty]
 weight = -3.0
@@ -241,7 +254,7 @@ weight = -3.0
 deadband = 0.02
 
 [rewards.approach_goal]
-weight = 12.0
+weight = 10.0
 
 [rewards.goal_distance]
 weight = 0.8
@@ -254,12 +267,12 @@ weight = 25.0
 threshold = 0.6
 
 [rewards.task_complete]
-weight = 120.0
+weight = 100.0
 [rewards.task_complete.params]
 threshold = 0.6
 
 [rewards.navigation_time]
-weight = -0.010
+weight = -0.006
 
 [rewards.maze_context_gate]
 weight = 0.0

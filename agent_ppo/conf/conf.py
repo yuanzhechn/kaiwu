@@ -162,13 +162,18 @@ class TrackNavConfig(StageConfig):
     num_learning_epochs = 3
     num_mini_batches = 4
     num_steps_per_env = 48
-    entropy_coef = 0.008
-    desired_kl = 0.01
-    init_noise_std = 0.95
+    clip_param = 0.16
+    entropy_coef = 0.006
+    desired_kl = 0.006
+    schedule = "adaptive"
+    init_noise_std = 0.75
     min_normalized_std = [0.05, 0.025, 0.05] * 4
-    max_normalized_std = [0.55, 0.35, 0.55] * 4
+    max_normalized_std = [0.36, 0.24, 0.36] * 4
+    adaptive_lr_min = 1e-6
+    adaptive_lr_max = 1.2e-4
+    adaptive_lr_step = 1.2
     model_save_interval = 20
-    lr_warmup_steps = 100
+    lr_warmup_steps = 10
 
 
 class Config:
