@@ -57,7 +57,7 @@ lin_vel_y = [-0.0, 0.0]
 ang_vel_z = [-1.2, 1.2]
 
 [commands.ranges]
-lin_vel_x = [0.45, 0.65]
+lin_vel_x = [0.55, 0.80]
 lin_vel_y = [0.0, 0.0]
 ang_vel_yaw = [0.0, 0.0]
 
@@ -66,8 +66,8 @@ enabled = false
 
 [rl_navigation]
 phase_command_enabled = true
-pre_maze_lin_vel_x = [0.75, 1.0]
-maze_lin_vel_x = [0.45, 0.65]
+pre_maze_lin_vel_x = [0.90, 1.15]
+maze_lin_vel_x = [0.55, 0.80]
 phase_maze_goal_dist_gate = 14.0
 phase_command_resample_steps = 96
 
@@ -76,16 +76,16 @@ phase_command_resample_steps = 96
 # The maze policy should not chase those random commands; it uses goal + scan
 # for navigation and sees this stable forward command as a gait anchor.
 eval_command_override = true
-eval_command = [0.55, 0.0, 0.0]
+eval_command = [0.65, 0.0, 0.0]
 
 # -----------------------------------------------------------------------------
 # Locomotion preservation: keep enough of the old walking objective so the
 # pretrained model does not forget stable gait while learning navigation.
 # -----------------------------------------------------------------------------
 [rewards.track_lin_vel_xy]
-weight = 1.2
+weight = 1.35
 [rewards.track_lin_vel_xy.params]
-std = 0.25
+std = 0.22
 command_name = "base_velocity"
 
 [rewards.track_ang_vel_z]
@@ -221,9 +221,9 @@ posture_weight = 0.70
 # 墙体相关奖励只在最后 maze 区域且扫描到连续墙时启用，避免把楼梯当墙绕开。
 # -----------------------------------------------------------------------------
 [rewards.forward_heading_velocity]
-weight = 0.8
+weight = 1.0
 [rewards.forward_heading_velocity.params]
-target_speed = 0.55
+target_speed = 0.65
 max_reward = 1.0
 
 [rewards.backward_penalty]
@@ -237,9 +237,9 @@ weight = 1.0
 std = 0.75
 
 [rewards.goal_velocity_projection]
-weight = 2.5
+weight = 2.9
 [rewards.goal_velocity_projection.params]
-max_speed = 0.75
+max_speed = 0.90
 
 [rewards.goal_backtrack_penalty]
 weight = -3.0
@@ -265,7 +265,7 @@ weight = 120.0
 threshold = 0.6
 
 [rewards.navigation_time]
-weight = -0.006
+weight = -0.008
 
 [rewards.maze_context_gate]
 weight = 0.0
