@@ -1097,18 +1097,98 @@ def _estimate_maze_phase_from_obs(obs, usr_conf):
     return goal_dist < goal_dist_gate
 
 
-def _phase_command_midpoint(maze_phase, usr_conf, dtype):
+def _height_grid_from_obs(obs, usr_conf):
+    if obs is None or not hasattr(obs, "shape"):
+        return None
+    rl_nav_conf = usr_conf.get("rl_navigation", {})
+    scan_start = int(rl_nav_conf.get("scan_start", 45))
+    scan_size = int(rl_nav_conf.get("scan_size", 256))
+    if obs.shape[-1] < scan_start + scan_size:
+        return None
+    side = int(scan_size ** 0.5)
+    if side * side != scan_size:
+        return None
+    return obs[:, scan_start:scan_start + scan_size].view(obs.shape[0], side, side)
+
+
+def _estimate_pre_maze_terrain_from_obs(obs, usr_conf):
+    """Classify non-maze front terrain into flat / slope / stairs from height scan."""
+    grid = _height_grid_from_obs(obs, usr_conf)
+    if grid is None:
+        return None
+
+    rl_nav_conf = usr_conf.get("rl_navigation", {})
+    row_start = max(int(rl_nav_conf.get("terrain_row_start", 3)), 0)
+    row_end = min(int(rl_nav_conf.get("terrain_row_end", 13)), grid.shape[1])
+    front_cols = min(int(rl_nav_conf.get("terrain_front_cols", 8)), grid.shape[2])
+    if row_end <= row_start or front_cols <= 1:
+        return None
+
+    sector = grid[:, row_start:row_end, :front_cols]
+    if sector.shape[1] == 0 or sector.shape[2] <= 1:
+        return None
+
+    lateral_std = sector.std(dim=1, unbiased=False).mean(dim=1)
+    dx = sector[:, :, 1:] - sector[:, :, :-1]
+    abs_dx = dx.abs()
+    if abs_dx.numel() == 0:
+        return None
+
+    q = float(rl_nav_conf.get("terrain_step_quantile", 0.85))
+    q = min(max(q, 0.0), 1.0)
+    step_strength = torch.quantile(abs_dx.flatten(1), q, dim=1)
+    sign_consistency = dx.mean(dim=(1, 2)).abs() / (abs_dx.mean(dim=(1, 2)) + 1e-6)
+    if dx.shape[2] > 1:
+        second_diff = (dx[:, :, 1:] - dx[:, :, :-1]).abs().mean(dim=(1, 2))
+    else:
+        second_diff = torch.zeros(obs.shape[0], device=obs.device, dtype=obs.dtype)
+
+    is_uniform = lateral_std < float(rl_nav_conf.get("terrain_lateral_std_threshold", 0.18))
+    not_wall = sector.amin(dim=(1, 2)) > float(rl_nav_conf.get("terrain_wall_height_threshold", -1.05))
+    terrain_like = is_uniform & not_wall & (
+        step_strength > float(rl_nav_conf.get("terrain_slope_delta_threshold", 0.035))
+    )
+    stair_like = terrain_like & (
+        (step_strength > float(rl_nav_conf.get("terrain_stair_delta_threshold", 0.10)))
+        | (second_diff > float(rl_nav_conf.get("terrain_stair_second_diff_threshold", 0.055)))
+    )
+    slope_like = terrain_like & ~stair_like & (
+        sign_consistency > float(rl_nav_conf.get("terrain_slope_sign_consistency_threshold", 0.55))
+    )
+
+    terrain_id = torch.zeros(obs.shape[0], dtype=torch.long, device=obs.device)
+    terrain_id = torch.where(slope_like, torch.ones_like(terrain_id), terrain_id)
+    terrain_id = torch.where(stair_like, torch.full_like(terrain_id, 2), terrain_id)
+    return terrain_id
+
+
+def _phase_command_midpoint(obs, maze_phase, usr_conf, dtype):
     rl_nav_conf = usr_conf.get("rl_navigation", {})
     pre_range = rl_nav_conf.get("pre_maze_lin_vel_x", [0.75, 1.0])
+    slope_range = rl_nav_conf.get("slope_lin_vel_x", pre_range)
+    stairs_range = rl_nav_conf.get("stairs_lin_vel_x", pre_range)
     maze_range = rl_nav_conf.get("maze_lin_vel_x", [0.45, 0.65])
+    terrain_phase_speed_enabled = bool(rl_nav_conf.get("terrain_phase_speed_enabled", False))
     pre_vx = _range_midpoint(pre_range, 0.875)
+    slope_vx = _range_midpoint(slope_range, pre_vx)
+    stairs_vx = _range_midpoint(stairs_range, pre_vx)
     maze_vx = _range_midpoint(maze_range, 0.55)
     command = torch.zeros(maze_phase.shape[0], 3, device=maze_phase.device, dtype=dtype)
-    command[:, 0] = torch.where(
-        maze_phase,
-        torch.full_like(command[:, 0], maze_vx),
-        torch.full_like(command[:, 0], pre_vx),
-    )
+    pre_command = torch.full_like(command[:, 0], pre_vx)
+    if terrain_phase_speed_enabled and obs is not None:
+        terrain_id = _estimate_pre_maze_terrain_from_obs(obs, usr_conf)
+        if terrain_id is not None:
+            pre_command = torch.where(
+                terrain_id == 1,
+                torch.full_like(pre_command, slope_vx),
+                pre_command,
+            )
+            pre_command = torch.where(
+                terrain_id == 2,
+                torch.full_like(pre_command, stairs_vx),
+                pre_command,
+            )
+    command[:, 0] = torch.where(maze_phase, torch.full_like(command[:, 0], maze_vx), pre_command)
     return command
 
 
@@ -1124,6 +1204,7 @@ def _get_phase_command_state(env, num_envs, device, dtype):
             "command": torch.zeros(num_envs, 3, device=device, dtype=dtype),
             "timer": torch.zeros(num_envs, dtype=torch.long, device=device),
             "maze_phase": torch.zeros(num_envs, dtype=torch.bool, device=device),
+            "terrain_id": torch.zeros(num_envs, dtype=torch.long, device=device),
         }
         setattr(env, "_rl_phase_command_state", state)
     return state
@@ -1138,6 +1219,8 @@ def _reset_phase_command_state(env, dones):
         state["timer"][done_mask] = 0
         state["command"][done_mask] = 0.0
         state["maze_phase"][done_mask] = False
+        if "terrain_id" in state:
+            state["terrain_id"][done_mask] = 0
 
 
 def _apply_rl_phase_command(
@@ -1166,18 +1249,31 @@ def _apply_rl_phase_command(
     state = _get_phase_command_state(env, obs.shape[0], obs.device, obs.dtype)
     resample_steps = max(int(rl_nav_conf.get("phase_command_resample_steps", 96)), 1)
     pre_range = rl_nav_conf.get("pre_maze_lin_vel_x", [0.75, 1.0])
+    slope_range = rl_nav_conf.get("slope_lin_vel_x", pre_range)
+    stairs_range = rl_nav_conf.get("stairs_lin_vel_x", pre_range)
     maze_range = rl_nav_conf.get("maze_lin_vel_x", [0.45, 0.65])
+    terrain_phase_speed_enabled = bool(rl_nav_conf.get("terrain_phase_speed_enabled", False))
+    terrain_id = _estimate_pre_maze_terrain_from_obs(obs, usr_conf)
+    if terrain_id is None:
+        terrain_id = torch.zeros(obs.shape[0], dtype=torch.long, device=obs.device)
 
     command = state["command"]
     if update_state:
         timer = torch.clamp(state["timer"] - 1, min=0)
         phase_changed = maze_phase != state["maze_phase"]
-        needs_sample = (timer <= 0) | phase_changed | (command[:, 0] <= 0.0)
+        terrain_changed = terrain_phase_speed_enabled & (~maze_phase) & (terrain_id != state["terrain_id"])
+        needs_sample = (timer <= 0) | phase_changed | terrain_changed | (command[:, 0] <= 0.0)
 
         if needs_sample.any():
             sampled_pre = _sample_uniform_range(pre_range, (obs.shape[0],), obs.device, obs.dtype)
+            sampled_slope = _sample_uniform_range(slope_range, (obs.shape[0],), obs.device, obs.dtype)
+            sampled_stairs = _sample_uniform_range(stairs_range, (obs.shape[0],), obs.device, obs.dtype)
             sampled_maze = _sample_uniform_range(maze_range, (obs.shape[0],), obs.device, obs.dtype)
-            sampled_vx = torch.where(maze_phase, sampled_maze, sampled_pre)
+            sampled_non_maze = sampled_pre
+            if terrain_phase_speed_enabled:
+                sampled_non_maze = torch.where(terrain_id == 1, sampled_slope, sampled_non_maze)
+                sampled_non_maze = torch.where(terrain_id == 2, sampled_stairs, sampled_non_maze)
+            sampled_vx = torch.where(maze_phase, sampled_maze, sampled_non_maze)
             command = command.clone()
             command[needs_sample, 0] = sampled_vx[needs_sample]
             command[needs_sample, 1] = 0.0
@@ -1190,11 +1286,12 @@ def _apply_rl_phase_command(
             timer,
         )
         state["maze_phase"] = maze_phase.detach().clone()
+        state["terrain_id"] = terrain_id.detach().clone()
     else:
         command = command.clone()
         phase_changed = maze_phase != state["maze_phase"]
         invalid = command[:, 0] <= 0.0
-        fallback = _phase_command_midpoint(maze_phase, usr_conf, obs.dtype)
+        fallback = _phase_command_midpoint(obs, maze_phase, usr_conf, obs.dtype)
         command[phase_changed | invalid] = fallback[phase_changed | invalid]
 
     obs = obs.clone()
@@ -1212,6 +1309,8 @@ def _apply_rl_phase_command(
     return obs, critic_obs, {
         "rl_phase_command_vx": command[:, 0].detach(),
         "rl_phase_maze_ratio": maze_phase.float().detach(),
+        "rl_phase_slope_ratio": (terrain_id == 1).float().detach(),
+        "rl_phase_stairs_ratio": (terrain_id == 2).float().detach(),
     }
 
 

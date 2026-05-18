@@ -67,16 +67,29 @@ enabled = false
 [rl_navigation]
 phase_command_enabled = true
 pre_maze_lin_vel_x = [0.90, 1.15]
+slope_lin_vel_x = [1.00, 1.25]
+stairs_lin_vel_x = [0.62, 0.82]
 maze_lin_vel_x = [0.55, 0.80]
 phase_maze_goal_dist_gate = 14.0
 phase_command_resample_steps = 96
+terrain_phase_speed_enabled = true
+terrain_row_start = 3
+terrain_row_end = 13
+terrain_front_cols = 8
+terrain_step_quantile = 0.85
+terrain_lateral_std_threshold = 0.18
+terrain_wall_height_threshold = -1.05
+terrain_slope_delta_threshold = 0.035
+terrain_stair_delta_threshold = 0.10
+terrain_stair_second_diff_threshold = 0.055
+terrain_slope_sign_consistency_threshold = 0.55
 
 # Eval adapter for wide platform command ranges such as:
 # lin_vel_x=[0.0,1.7], lin_vel_y=[-1,1], ang_vel_z=[-1.8,1.8].
 # The maze policy should not chase those random commands; it uses goal + scan
 # for navigation and sees this stable forward command as a gait anchor.
 eval_command_override = true
-eval_command = [0.65, 0.0, 0.0]
+eval_command = [0.70, 0.0, 0.0]
 
 # -----------------------------------------------------------------------------
 # Locomotion preservation: keep enough of the old walking objective so the
