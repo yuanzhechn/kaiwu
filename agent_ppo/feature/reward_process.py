@@ -362,6 +362,11 @@ class RewardProcess(RewardProcessBase):
         asset = self._get_robot_asset()
         return torch.sum(torch.abs(asset.data.applied_torque * asset.data.joint_vel), dim=1)
 
+    def _reward_roll_pitch_abs(self):
+        """Direct penalty for the official posture score angle error."""
+        roll, pitch = self._root_roll_pitch()
+        return torch.abs(roll) + torch.abs(pitch)
+
     def _reward_correct_base_height(self, target_height: float = 0.38):
         """Penalize deviation of base height from target (squared).
 
@@ -644,6 +649,53 @@ class RewardProcess(RewardProcessBase):
             full_delta=full_delta,
         )
         return rough_gate * torch.linalg.norm(robot.data.root_ang_vel_b[:, :2], dim=1)
+
+    def _reward_rough_roll_pitch_abs(
+        self,
+        body_y_start: int = 4,
+        body_y_end: int = 12,
+        near_x_start: int = 1,
+        near_x_end: int = 10,
+        delta_quantile: float = 0.85,
+        min_delta: float = 0.015,
+        full_delta: float = 0.075,
+    ):
+        """Direct official posture penalty amplified on rough terrain."""
+        roll, pitch = self._root_roll_pitch()
+        rough_gate = self._rough_terrain_gate(
+            body_y_start=body_y_start,
+            body_y_end=body_y_end,
+            near_x_start=near_x_start,
+            near_x_end=near_x_end,
+            delta_quantile=delta_quantile,
+            min_delta=min_delta,
+            full_delta=full_delta,
+        )
+        return rough_gate * (torch.abs(roll) + torch.abs(pitch))
+
+    def _reward_rough_energy(
+        self,
+        body_y_start: int = 4,
+        body_y_end: int = 12,
+        near_x_start: int = 1,
+        near_x_end: int = 10,
+        delta_quantile: float = 0.85,
+        min_delta: float = 0.015,
+        full_delta: float = 0.075,
+    ):
+        """Extra official energy penalty where stairs/slopes usually hurt score."""
+        robot = self._get_robot_asset()
+        rough_gate = self._rough_terrain_gate(
+            body_y_start=body_y_start,
+            body_y_end=body_y_end,
+            near_x_start=near_x_start,
+            near_x_end=near_x_end,
+            delta_quantile=delta_quantile,
+            min_delta=min_delta,
+            full_delta=full_delta,
+        )
+        power = torch.sum(torch.abs(robot.data.applied_torque * robot.data.joint_vel), dim=1)
+        return rough_gate * power
 
     def _wall_score_from_sector(
         self,
