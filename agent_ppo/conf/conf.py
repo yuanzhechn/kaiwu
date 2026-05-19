@@ -154,7 +154,7 @@ class TrackNavConfig(StageConfig):
     num_learning_epochs = 3
     num_mini_batches = 4
     num_steps_per_env = 48
-    entropy_coef = 0.0012
+    entropy_coef = 0.0016
     desired_kl = 0.004
     init_noise_std = 0.95
     min_normalized_std = [0.05, 0.025, 0.05] * 4
