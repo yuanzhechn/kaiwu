@@ -538,11 +538,149 @@ class RewardProcess(RewardProcessBase):
         scan = scanner.data.pos_w[:, 2:3] - scanner.data.ray_hits_w[..., 2]
         return scan.view(self.env.num_envs, 16, 16)
 
+    def _stair_like_gate(
+        self,
+        body_y_start: int = 4,
+        body_y_end: int = 12,
+        near_x_start: int = 1,
+        near_x_end: int = 10,
+        delta_quantile: float = 0.85,
+        lateral_uniformity_threshold: float = 0.18,
+        step_delta_threshold: float = 0.09,
+        second_diff_threshold: float = 0.05,
+        wall_height_threshold: float = 0.90,
+    ):
+        """Best-effort stair detector from the forward height-scan window."""
+        grid = self._height_grid()
+        if grid is None:
+            return torch.zeros(self.env.num_envs, device=self.env.device)
+
+        window = grid[:, body_y_start:body_y_end, near_x_start:near_x_end]
+        if window.shape[1] == 0 or window.shape[2] <= 1:
+            return torch.zeros(self.env.num_envs, device=self.env.device)
+
+        deltas = window[:, :, 1:] - window[:, :, :-1]
+        abs_deltas = torch.abs(deltas)
+        if abs_deltas.numel() == 0:
+            return torch.zeros(self.env.num_envs, device=self.env.device)
+
+        local_step = torch.quantile(abs_deltas.flatten(1), delta_quantile, dim=1)
+        lateral_uniformity = window.std(dim=1, unbiased=False).mean(dim=1)
+        min_height = window.amin(dim=(1, 2))
+        if deltas.shape[2] > 1:
+            second_diff = torch.abs(deltas[:, :, 1:] - deltas[:, :, :-1]).mean(dim=(1, 2))
+        else:
+            second_diff = torch.zeros(self.env.num_envs, device=self.env.device)
+
+        stair_like = (
+            (lateral_uniformity < lateral_uniformity_threshold)
+            & (local_step > step_delta_threshold)
+            & ((second_diff > second_diff_threshold) | (local_step > step_delta_threshold * 1.35))
+            & (min_height < wall_height_threshold)
+        )
+        return stair_like.float()
+
+    def _foot_lateral_positions_body(self):
+        asset_cfg = self._get_foot_asset_cfg()
+        asset = self.env.scene[asset_cfg.name]
+        root_pos_w = asset.data.root_pos_w
+        quat = asset.data.root_quat_w
+        foot_pos_w = asset.data.body_pos_w[:, asset_cfg.body_ids, :2]
+        delta_w = foot_pos_w - root_pos_w[:, :2].unsqueeze(1)
+
+        qw, qx, qy, qz = quat[:, 0], quat[:, 1], quat[:, 2], quat[:, 3]
+        heading = torch.atan2(2.0 * (qw * qz + qx * qy), 1.0 - 2.0 * (qy * qy + qz * qz))
+        cos_h = torch.cos(-heading).unsqueeze(1)
+        sin_h = torch.sin(-heading).unsqueeze(1)
+        local_y = sin_h * delta_w[:, :, 0] + cos_h * delta_w[:, :, 1]
+        return local_y
+
     def _goal_vector_body(self):
         local_goal, dist = self._goal_delta_body()
         denom = torch.clamp(dist, min=1e-6).unsqueeze(1)
         goal_dir = local_goal / denom
         return local_goal, dist, goal_dir
+
+    def _reward_stair_roll_stability(
+        self,
+        command_name: str = "base_velocity",
+        min_command: float = 0.12,
+        roll_std: float = 0.10,
+        body_y_start: int = 4,
+        body_y_end: int = 12,
+        near_x_start: int = 1,
+        near_x_end: int = 10,
+        delta_quantile: float = 0.85,
+        lateral_uniformity_threshold: float = 0.18,
+        step_delta_threshold: float = 0.09,
+        second_diff_threshold: float = 0.05,
+    ):
+        """Reward keeping body roll small specifically around stair-like terrain."""
+        asset = self._get_robot_asset()
+        cmd = self._tracking_command(command_name)
+        moving_cmd = torch.linalg.norm(cmd[:, :2], dim=1) > min_command
+        stair_gate = self._stair_like_gate(
+            body_y_start=body_y_start,
+            body_y_end=body_y_end,
+            near_x_start=near_x_start,
+            near_x_end=near_x_end,
+            delta_quantile=delta_quantile,
+            lateral_uniformity_threshold=lateral_uniformity_threshold,
+            step_delta_threshold=step_delta_threshold,
+            second_diff_threshold=second_diff_threshold,
+        )
+        roll_error = asset.data.projected_gravity_b[:, 1]
+        return moving_cmd.float() * stair_gate * torch.exp(-torch.square(roll_error / max(roll_std, 1e-6)))
+
+    def _reward_stair_support_symmetry(
+        self,
+        command_name: str = "base_velocity",
+        min_command: float = 0.12,
+        symmetry_std: float = 0.22,
+        body_y_start: int = 4,
+        body_y_end: int = 12,
+        near_x_start: int = 1,
+        near_x_end: int = 10,
+        delta_quantile: float = 0.85,
+        lateral_uniformity_threshold: float = 0.18,
+        step_delta_threshold: float = 0.09,
+        second_diff_threshold: float = 0.05,
+    ):
+        """Reward balanced left/right foot support on stairs to reduce side leaning."""
+        sensor_cfg = self._get_foot_sensor_cfg()
+        contact_sensor = self.env.scene.sensors[sensor_cfg.name]
+        cmd = self._tracking_command(command_name)
+        moving_cmd = torch.linalg.norm(cmd[:, :2], dim=1) > min_command
+        stair_gate = self._stair_like_gate(
+            body_y_start=body_y_start,
+            body_y_end=body_y_end,
+            near_x_start=near_x_start,
+            near_x_end=near_x_end,
+            delta_quantile=delta_quantile,
+            lateral_uniformity_threshold=lateral_uniformity_threshold,
+            step_delta_threshold=step_delta_threshold,
+            second_diff_threshold=second_diff_threshold,
+        )
+
+        contact_forces = (
+            contact_sensor.data.net_forces_w_history[:, :, sensor_cfg.body_ids, :]
+            .norm(dim=-1)
+            .max(dim=1)[0]
+        )
+        local_y = self._foot_lateral_positions_body()
+        left_mask = local_y > 0.0
+        right_mask = local_y < 0.0
+
+        left_support = torch.sum(contact_forces * left_mask.float(), dim=1) / torch.clamp(
+            left_mask.float().sum(dim=1), min=1.0
+        )
+        right_support = torch.sum(contact_forces * right_mask.float(), dim=1) / torch.clamp(
+            right_mask.float().sum(dim=1), min=1.0
+        )
+        support_sum = left_support + right_support
+        asymmetry = torch.abs(left_support - right_support) / torch.clamp(support_sum, min=1.0)
+        symmetry_score = torch.exp(-torch.square(asymmetry / max(symmetry_std, 1e-6)))
+        return moving_cmd.float() * stair_gate * symmetry_score
 
     def _wall_score_from_sector(
         self,

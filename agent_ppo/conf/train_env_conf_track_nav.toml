@@ -171,7 +171,7 @@ threshold = 0.18
 weight = -0.12
 
 [rewards.feet_stumble]
-weight = -0.04
+weight = -0.06
 
 [rewards.dof_vel]
 weight = -4.8e-4
@@ -183,10 +183,10 @@ weight = -0.35
 weight = -0.55
 
 [rewards.feet_clearance]
-weight = 0.08
+weight = 0.12
 [rewards.feet_clearance.params]
 command_name = "base_velocity"
-target_height = 0.08
+target_height = 0.10
 std = 0.05
 terrain_height_scale = 0.60
 max_terrain_extra_height = 0.08
@@ -198,22 +198,52 @@ near_x_end = 10
 delta_quantile = 0.85
 
 [rewards.feet_swing_forward]
-weight = 0.04
+weight = 0.07
 [rewards.feet_swing_forward.params]
 command_name = "base_velocity"
-target_forward = 0.10
+target_forward = 0.12
 std = 0.08
 min_command = 0.10
 
+[rewards.stair_roll_stability]
+weight = 0.14
+[rewards.stair_roll_stability.params]
+command_name = "base_velocity"
+min_command = 0.12
+roll_std = 0.10
+body_y_start = 4
+body_y_end = 12
+near_x_start = 1
+near_x_end = 10
+delta_quantile = 0.85
+lateral_uniformity_threshold = 0.18
+step_delta_threshold = 0.09
+second_diff_threshold = 0.05
+
+[rewards.stair_support_symmetry]
+weight = 0.10
+[rewards.stair_support_symmetry.params]
+command_name = "base_velocity"
+min_command = 0.12
+symmetry_std = 0.22
+body_y_start = 4
+body_y_end = 12
+near_x_start = 1
+near_x_end = 10
+delta_quantile = 0.85
+lateral_uniformity_threshold = 0.18
+step_delta_threshold = 0.09
+second_diff_threshold = 0.05
+
 [rewards.score_guidance]
-weight = 0.30
+weight = 0.40
 [rewards.score_guidance.params]
 command_name = "base_velocity"
 min_command = 0.15
-tracking_std = 0.35
+tracking_std = 0.32
 posture_std = 0.25
-power_scale = 60.0
-posture_weight = 0.70
+power_scale = 55.0
+posture_weight = 0.78
 
 # -----------------------------------------------------------------------------
 # Pure RL navigation objective.
@@ -255,17 +285,17 @@ weight = 0.8
 scale = 8.0
 
 [rewards.reach_goal]
-weight = 25.0
+weight = 28.0
 [rewards.reach_goal.params]
 threshold = 0.6
 
 [rewards.task_complete]
-weight = 120.0
+weight = 130.0
 [rewards.task_complete.params]
 threshold = 0.6
 
 [rewards.navigation_time]
-weight = -0.008
+weight = -0.0075
 
 [rewards.maze_context_gate]
 weight = 0.0
