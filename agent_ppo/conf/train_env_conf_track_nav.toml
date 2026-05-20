@@ -66,9 +66,13 @@ enabled = false
 
 [rl_navigation]
 phase_command_enabled = true
-pre_maze_lin_vel_x = [0.78, 0.98]
-maze_lin_vel_x = [0.55, 0.80]
+pre_maze_lin_vel_x = [0.95, 1.20]
+slope_lin_vel_x = [0.95, 1.20]
+stair_lin_vel_x = [0.82, 1.02]
+maze_lin_vel_x = [1.10, 1.35]
 phase_maze_goal_dist_gate = 14.0
+phase_stair_goal_dist_gate = 28.0
+phase_obs_stair_goal_dist_gate = 18.0
 phase_command_resample_steps = 96
 
 # Eval adapter for wide platform command ranges such as:
@@ -76,16 +80,16 @@ phase_command_resample_steps = 96
 # The maze policy should not chase those random commands; it uses goal + scan
 # for navigation and sees this stable forward command as a gait anchor.
 eval_command_override = true
-eval_command = [0.58, 0.0, 0.0]
+eval_command = [1.00, 0.0, 0.0]
 
 # -----------------------------------------------------------------------------
 # Locomotion preservation: keep enough of the old walking objective so the
 # pretrained model does not forget stable gait while learning navigation.
 # -----------------------------------------------------------------------------
 [rewards.track_lin_vel_xy]
-weight = 1.35
+weight = 1.70
 [rewards.track_lin_vel_xy.params]
-std = 0.22
+std = 0.28
 command_name = "base_velocity"
 
 [rewards.track_ang_vel_z]
@@ -95,19 +99,19 @@ std = 0.35
 command_name = "base_velocity"
 
 [rewards.lin_vel_z]
-weight = -0.68
+weight = -0.60
 
 [rewards.ang_vel_xy]
-weight = -0.90
+weight = -0.65
 
 [rewards.joint_acc]
-weight = -1.1e-6
+weight = -8.0e-7
 
 [rewards.energy]
-weight = -9.0e-5
+weight = -5.0e-5
 
 [rewards.joint_torques]
-weight = -2.4e-4
+weight = -1.7e-4
 
 [rewards.dof_pos_limits]
 weight = -0.3
@@ -118,10 +122,10 @@ weight = -0.20
 target_height = 0.38
 
 [rewards.action_rate]
-weight = -0.030
+weight = -0.024
 
 [rewards.action_smoothness]
-weight = -0.035
+weight = -0.028
 
 [rewards.undesired_contacts]
 weight = -0.3
@@ -132,10 +136,10 @@ threshold = 1
 weight = -5.0
 
 [rewards.flat_orientation]
-weight = -2.20
+weight = -1.65
 
 [rewards.roll_pitch_abs]
-weight = -0.35
+weight = -0.18
 
 [rewards.hip_to_default]
 weight = -0.15
@@ -209,22 +213,22 @@ std = 0.08
 min_command = 0.10
 
 [rewards.score_guidance]
-weight = 0.45
+weight = 0.35
 [rewards.score_guidance.params]
 command_name = "base_velocity"
 min_command = 0.15
-tracking_std = 0.40
+tracking_std = 0.50
 posture_std = 0.25
-power_scale = 30.0
-posture_weight = 0.70
+power_scale = 45.0
+posture_weight = 0.55
 
 [rewards.rough_score_guidance]
-weight = 0.90
+weight = 0.55
 [rewards.rough_score_guidance.params]
 command_name = "base_velocity"
 min_command = 0.15
-tracking_std = 0.45
-posture_weight = 0.78
+tracking_std = 0.55
+posture_weight = 0.60
 body_y_start = 4
 body_y_end = 12
 near_x_start = 1
@@ -234,7 +238,7 @@ min_delta = 0.015
 full_delta = 0.075
 
 [rewards.rough_ang_vel_xy]
-weight = -0.22
+weight = -0.12
 [rewards.rough_ang_vel_xy.params]
 body_y_start = 4
 body_y_end = 12
@@ -245,7 +249,7 @@ min_delta = 0.015
 full_delta = 0.075
 
 [rewards.rough_roll_pitch_abs]
-weight = -0.75
+weight = -0.35
 [rewards.rough_roll_pitch_abs.params]
 body_y_start = 4
 body_y_end = 12
@@ -256,7 +260,7 @@ min_delta = 0.015
 full_delta = 0.075
 
 [rewards.rough_energy]
-weight = -7.0e-5
+weight = -3.5e-5
 [rewards.rough_energy.params]
 body_y_start = 4
 body_y_end = 12
@@ -272,9 +276,9 @@ full_delta = 0.075
 # 墙体相关奖励只在最后 maze 区域且扫描到连续墙时启用，避免把楼梯当墙绕开。
 # -----------------------------------------------------------------------------
 [rewards.forward_heading_velocity]
-weight = 1.0
+weight = 1.25
 [rewards.forward_heading_velocity.params]
-target_speed = 0.65
+target_speed = 0.95
 max_reward = 1.0
 
 [rewards.backward_penalty]
@@ -288,9 +292,9 @@ weight = 1.0
 std = 0.75
 
 [rewards.goal_velocity_projection]
-weight = 2.9
+weight = 3.4
 [rewards.goal_velocity_projection.params]
-max_speed = 0.90
+max_speed = 1.20
 
 [rewards.goal_backtrack_penalty]
 weight = -3.0
@@ -316,7 +320,7 @@ weight = 120.0
 threshold = 0.6
 
 [rewards.navigation_time]
-weight = -0.008
+weight = -0.012
 
 [rewards.maze_context_gate]
 weight = 0.0
