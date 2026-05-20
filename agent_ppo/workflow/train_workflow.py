@@ -1162,6 +1162,33 @@ def _estimate_pre_maze_terrain_from_obs(obs, usr_conf):
     return terrain_id
 
 
+def _maze_wall_anticipation_from_obs(obs, usr_conf):
+    grid = _height_grid_from_obs(obs, usr_conf)
+    if grid is None:
+        return None, None
+
+    rl_nav_conf = usr_conf.get("rl_navigation", {})
+    obstacle_threshold = float(rl_nav_conf.get("maze_anticipate_obstacle_threshold", -0.72))
+    temperature = max(float(rl_nav_conf.get("maze_anticipate_temperature", 0.18)), 1e-6)
+    front_cols = max(1, min(int(rl_nav_conf.get("maze_anticipate_front_cols", 6)), grid.shape[2]))
+    body_y_start = max(0, int(rl_nav_conf.get("maze_anticipate_body_y_start", 3)))
+    body_y_end = min(int(rl_nav_conf.get("maze_anticipate_body_y_end", 13)), grid.shape[1])
+    side_width = max(1, min(int(rl_nav_conf.get("maze_anticipate_side_width", 4)), grid.shape[1] // 2))
+    if body_y_end <= body_y_start:
+        return None, None
+
+    wall_prob = torch.sigmoid((obstacle_threshold - grid[:, :, :front_cols]) / temperature)
+    center_wall = wall_prob[:, body_y_start:body_y_end, :].mean(dim=(1, 2))
+    left_open = 1.0 - wall_prob[:, :side_width, :].mean(dim=(1, 2))
+    right_open = 1.0 - wall_prob[:, -side_width:, :].mean(dim=(1, 2))
+    turn_sign = torch.sign(right_open - left_open)
+
+    wall_start = float(rl_nav_conf.get("maze_anticipate_wall_start", 0.28))
+    wall_full = float(rl_nav_conf.get("maze_anticipate_wall_full", 0.72))
+    wall_gate = torch.clamp((center_wall - wall_start) / max(wall_full - wall_start, 1e-6), 0.0, 1.0)
+    return wall_gate, turn_sign
+
+
 def _phase_command_midpoint(obs, maze_phase, usr_conf, dtype):
     rl_nav_conf = usr_conf.get("rl_navigation", {})
     pre_range = rl_nav_conf.get("pre_maze_lin_vel_x", [0.75, 1.0])
@@ -1188,7 +1215,13 @@ def _phase_command_midpoint(obs, maze_phase, usr_conf, dtype):
                 torch.full_like(pre_command, stairs_vx),
                 pre_command,
             )
-    command[:, 0] = torch.where(maze_phase, torch.full_like(command[:, 0], maze_vx), pre_command)
+    maze_command = torch.full_like(command[:, 0], maze_vx)
+    wall_gate, _ = _maze_wall_anticipation_from_obs(obs, usr_conf)
+    if wall_gate is not None:
+        min_scale = float(rl_nav_conf.get("maze_anticipate_min_speed_scale", 1.0))
+        speed_scale = 1.0 - torch.clamp(wall_gate, 0.0, 1.0) * (1.0 - min_scale)
+        maze_command = maze_command * speed_scale
+    command[:, 0] = torch.where(maze_phase, maze_command, pre_command)
     return command
 
 
@@ -1260,9 +1293,14 @@ def _apply_rl_phase_command(
     command = state["command"]
     if update_state:
         timer = torch.clamp(state["timer"] - 1, min=0)
+        wall_gate, turn_sign = _maze_wall_anticipation_from_obs(obs, usr_conf)
+        wall_active = torch.zeros(obs.shape[0], dtype=torch.bool, device=obs.device)
+        if wall_gate is not None:
+            wall_active = maze_phase & (wall_gate > 0.05)
         phase_changed = maze_phase != state["maze_phase"]
         terrain_changed = terrain_phase_speed_enabled & (~maze_phase) & (terrain_id != state["terrain_id"])
-        needs_sample = (timer <= 0) | phase_changed | terrain_changed | (command[:, 0] <= 0.0)
+        yaw_cleanup = (~wall_active) & (torch.abs(command[:, 2]) > 1e-4)
+        needs_sample = (timer <= 0) | phase_changed | terrain_changed | wall_active | yaw_cleanup | (command[:, 0] <= 0.0)
 
         if needs_sample.any():
             sampled_pre = _sample_uniform_range(pre_range, (obs.shape[0],), obs.device, obs.dtype)
@@ -1273,11 +1311,24 @@ def _apply_rl_phase_command(
             if terrain_phase_speed_enabled:
                 sampled_non_maze = torch.where(terrain_id == 1, sampled_slope, sampled_non_maze)
                 sampled_non_maze = torch.where(terrain_id == 2, sampled_stairs, sampled_non_maze)
+            if wall_gate is not None:
+                min_scale = float(rl_nav_conf.get("maze_anticipate_min_speed_scale", 1.0))
+                speed_scale = 1.0 - torch.clamp(wall_gate, 0.0, 1.0) * (1.0 - min_scale)
+                sampled_maze = sampled_maze * speed_scale
             sampled_vx = torch.where(maze_phase, sampled_maze, sampled_non_maze)
             command = command.clone()
             command[needs_sample, 0] = sampled_vx[needs_sample]
             command[needs_sample, 1] = 0.0
-            command[needs_sample, 2] = 0.0
+            if wall_gate is not None and turn_sign is not None:
+                max_yaw = float(rl_nav_conf.get("maze_anticipate_yaw_cmd", 0.65))
+                yaw_cmd = torch.clamp(wall_gate * turn_sign * max_yaw, -max_yaw, max_yaw)
+                command[needs_sample, 2] = torch.where(
+                    wall_active[needs_sample],
+                    yaw_cmd[needs_sample],
+                    torch.zeros_like(command[needs_sample, 2]),
+                )
+            else:
+                command[needs_sample, 2] = 0.0
             state["command"] = command
 
         state["timer"] = torch.where(

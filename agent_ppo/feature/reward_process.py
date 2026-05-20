@@ -831,6 +831,93 @@ class RewardProcess(RewardProcessBase):
             front_cols=front_cols,
         )
 
+    def _maze_front_wall_turn_features(
+        self,
+        obstacle_threshold: float = -0.72,
+        temperature: float = 0.18,
+        front_cols: int = 6,
+        body_y_start: int = 3,
+        body_y_end: int = 13,
+        side_width: int = 4,
+        wall_start: float = 0.28,
+        wall_full: float = 0.72,
+        maze_goal_dist_gate: float = 14.0,
+        maze_gate_obstacle_threshold: float = -0.80,
+    ):
+        grid = self._height_grid()
+        if grid is None:
+            zeros = torch.zeros(self.env.num_envs, device=self.env.device)
+            return zeros, zeros
+
+        front_cols = max(1, min(int(front_cols), grid.shape[2]))
+        body_y_start = max(0, int(body_y_start))
+        body_y_end = min(int(body_y_end), grid.shape[1])
+        side_width = max(1, min(int(side_width), grid.shape[1] // 2))
+        if body_y_end <= body_y_start:
+            zeros = torch.zeros(self.env.num_envs, device=self.env.device)
+            return zeros, zeros
+
+        wall_prob = torch.sigmoid((obstacle_threshold - grid[:, :, :front_cols]) / max(temperature, 1e-6))
+        center_wall = wall_prob[:, body_y_start:body_y_end, :].mean(dim=(1, 2))
+        left_open = 1.0 - wall_prob[:, :side_width, :].mean(dim=(1, 2))
+        right_open = 1.0 - wall_prob[:, -side_width:, :].mean(dim=(1, 2))
+        open_delta = right_open - left_open
+
+        _, _, goal_dir = self._goal_vector_body()
+        goal_turn = torch.sign(goal_dir[:, 1])
+        visual_turn = torch.sign(open_delta)
+        turn_sign = torch.where(torch.abs(open_delta) > 0.08, visual_turn, goal_turn)
+
+        wall_gate = torch.clamp((center_wall - wall_start) / max(wall_full - wall_start, 1e-6), 0.0, 1.0)
+        maze_gate = self._maze_context_gate(
+            grid,
+            goal_dist_gate=maze_goal_dist_gate,
+            obstacle_threshold=maze_gate_obstacle_threshold,
+            temperature=temperature,
+        )
+        return wall_gate * maze_gate, turn_sign
+
+    def _reward_maze_anticipatory_turn(
+        self,
+        obstacle_threshold: float = -0.72,
+        temperature: float = 0.18,
+        front_cols: int = 6,
+        body_y_start: int = 3,
+        body_y_end: int = 13,
+        side_width: int = 4,
+        wall_start: float = 0.28,
+        wall_full: float = 0.72,
+        target_yaw_rate: float = 0.75,
+        target_forward_speed: float = 0.95,
+        maze_goal_dist_gate: float = 14.0,
+        maze_gate_obstacle_threshold: float = -0.80,
+    ):
+        """Reward fast arcing turns toward a side opening before a maze wall."""
+        robot = self._get_robot_asset()
+        wall_gate, turn_sign = self._maze_front_wall_turn_features(
+            obstacle_threshold=obstacle_threshold,
+            temperature=temperature,
+            front_cols=front_cols,
+            body_y_start=body_y_start,
+            body_y_end=body_y_end,
+            side_width=side_width,
+            wall_start=wall_start,
+            wall_full=wall_full,
+            maze_goal_dist_gate=maze_goal_dist_gate,
+            maze_gate_obstacle_threshold=maze_gate_obstacle_threshold,
+        )
+        yaw_toward_opening = torch.clamp(
+            robot.data.root_ang_vel_b[:, 2] * turn_sign / max(target_yaw_rate, 1e-6),
+            min=0.0,
+            max=1.0,
+        )
+        speed_score = torch.clamp(
+            robot.data.root_lin_vel_b[:, 0] / max(target_forward_speed, 1e-6),
+            min=0.0,
+            max=1.0,
+        )
+        return wall_gate * yaw_toward_opening * speed_score
+
     def _reward_forward_heading_velocity(
         self,
         target_speed: float = 0.55,

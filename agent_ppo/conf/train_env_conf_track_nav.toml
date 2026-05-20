@@ -66,10 +66,10 @@ enabled = false
 
 [rl_navigation]
 phase_command_enabled = true
-pre_maze_lin_vel_x = [1.18, 1.42]
-slope_lin_vel_x = [1.15, 1.38]
+pre_maze_lin_vel_x = [1.20, 1.45]
+slope_lin_vel_x = [1.17, 1.40]
 stairs_lin_vel_x = [0.90, 1.10]
-maze_lin_vel_x = [1.18, 1.42]
+maze_lin_vel_x = [1.24, 1.50]
 phase_maze_goal_dist_gate = 14.0
 phase_command_resample_steps = 128
 terrain_phase_speed_enabled = true
@@ -83,6 +83,16 @@ terrain_slope_delta_threshold = 0.035
 terrain_stair_delta_threshold = 0.10
 terrain_stair_second_diff_threshold = 0.055
 terrain_slope_sign_consistency_threshold = 0.55
+maze_anticipate_obstacle_threshold = -0.72
+maze_anticipate_temperature = 0.18
+maze_anticipate_front_cols = 8
+maze_anticipate_body_y_start = 3
+maze_anticipate_body_y_end = 13
+maze_anticipate_side_width = 4
+maze_anticipate_wall_start = 0.20
+maze_anticipate_wall_full = 0.72
+maze_anticipate_min_speed_scale = 1.0
+maze_anticipate_yaw_cmd = 0.85
 
 # Eval adapter for wide platform command ranges such as:
 # lin_vel_x=[0.0,1.7], lin_vel_y=[-1,1], ang_vel_z=[-1.8,1.8].
@@ -114,7 +124,7 @@ lag_penalty_scale = 1.10
 min_command = 0.10
 
 [rewards.track_ang_vel_z]
-weight = 0.05
+weight = 0.12
 [rewards.track_ang_vel_z.params]
 std = 0.35
 command_name = "base_velocity"
@@ -350,6 +360,22 @@ goal_dist_gate = 14.0
 obstacle_threshold = -0.80
 temperature = 0.18
 front_cols = 10
+
+[rewards.maze_anticipatory_turn]
+weight = 0.85
+[rewards.maze_anticipatory_turn.params]
+obstacle_threshold = -0.72
+temperature = 0.18
+front_cols = 8
+body_y_start = 3
+body_y_end = 13
+side_width = 4
+wall_start = 0.20
+wall_full = 0.72
+target_yaw_rate = 0.85
+target_forward_speed = 0.95
+maze_goal_dist_gate = 14.0
+maze_gate_obstacle_threshold = -0.80
 
 [rewards.wall_collision]
 weight = -12.0
