@@ -66,10 +66,10 @@ enabled = false
 
 [rl_navigation]
 phase_command_enabled = true
-pre_maze_lin_vel_x = [1.25, 1.52]
-slope_lin_vel_x = [1.20, 1.46]
-stairs_lin_vel_x = [0.92, 1.14]
-maze_lin_vel_x = [1.32, 1.62]
+pre_maze_lin_vel_x = [1.20, 1.45]
+slope_lin_vel_x = [1.17, 1.40]
+stairs_lin_vel_x = [0.90, 1.10]
+maze_lin_vel_x = [1.24, 1.50]
 phase_maze_goal_dist_gate = 14.0
 phase_command_resample_steps = 128
 terrain_phase_speed_enabled = true
@@ -83,23 +83,23 @@ terrain_slope_delta_threshold = 0.035
 terrain_stair_delta_threshold = 0.10
 terrain_stair_second_diff_threshold = 0.055
 terrain_slope_sign_consistency_threshold = 0.55
-maze_anticipate_obstacle_threshold = -0.62
-maze_anticipate_temperature = 0.20
-maze_anticipate_front_cols = 12
+maze_anticipate_obstacle_threshold = -0.72
+maze_anticipate_temperature = 0.18
+maze_anticipate_front_cols = 8
 maze_anticipate_body_y_start = 3
 maze_anticipate_body_y_end = 13
 maze_anticipate_side_width = 4
-maze_anticipate_wall_start = 0.08
-maze_anticipate_wall_full = 0.45
+maze_anticipate_wall_start = 0.20
+maze_anticipate_wall_full = 0.72
 maze_anticipate_min_speed_scale = 1.0
-maze_anticipate_yaw_cmd = 1.15
+maze_anticipate_yaw_cmd = 0.85
 
 # Eval adapter for wide platform command ranges such as:
 # lin_vel_x=[0.0,1.7], lin_vel_y=[-1,1], ang_vel_z=[-1.8,1.8].
 # The maze policy should not chase those random commands; it uses goal + scan
 # for navigation and sees this stable forward command as a gait anchor.
 eval_command_override = true
-eval_command = [1.25, 0.0, 0.0]
+eval_command = [1.18, 0.0, 0.0]
 
 # -----------------------------------------------------------------------------
 # Locomotion preservation: keep enough of the old walking objective so the
@@ -108,7 +108,7 @@ eval_command = [1.25, 0.0, 0.0]
 [rewards.track_lin_vel_xy]
 weight = 2.35
 [rewards.track_lin_vel_xy.params]
-std = 0.34
+std = 0.32
 command_name = "base_velocity"
 
 [rewards.command_speed_advantage]
@@ -124,7 +124,7 @@ lag_penalty_scale = 1.10
 min_command = 0.10
 
 [rewards.track_ang_vel_z]
-weight = 0.22
+weight = 0.12
 [rewards.track_ang_vel_z.params]
 std = 0.35
 command_name = "base_velocity"
@@ -309,7 +309,7 @@ full_delta = 0.075
 [rewards.forward_heading_velocity]
 weight = 1.85
 [rewards.forward_heading_velocity.params]
-target_speed = 1.30
+target_speed = 1.25
 max_reward = 1.0
 
 [rewards.backward_penalty]
@@ -323,9 +323,9 @@ weight = 1.0
 std = 0.75
 
 [rewards.goal_velocity_projection]
-weight = 4.8
+weight = 4.6
 [rewards.goal_velocity_projection.params]
-max_speed = 1.55
+max_speed = 1.45
 
 [rewards.goal_backtrack_penalty]
 weight = -3.0
@@ -351,7 +351,7 @@ weight = 140.0
 threshold = 0.6
 
 [rewards.navigation_time]
-weight = -0.024
+weight = -0.022
 
 [rewards.maze_context_gate]
 weight = 0.0
@@ -362,18 +362,18 @@ temperature = 0.18
 front_cols = 10
 
 [rewards.maze_anticipatory_turn]
-weight = 1.6
+weight = 0.85
 [rewards.maze_anticipatory_turn.params]
-obstacle_threshold = -0.62
-temperature = 0.20
-front_cols = 12
+obstacle_threshold = -0.72
+temperature = 0.18
+front_cols = 8
 body_y_start = 3
 body_y_end = 13
 side_width = 4
-wall_start = 0.08
-wall_full = 0.45
-target_yaw_rate = 0.95
-target_forward_speed = 1.05
+wall_start = 0.20
+wall_full = 0.72
+target_yaw_rate = 0.85
+target_forward_speed = 0.95
 maze_goal_dist_gate = 14.0
 maze_gate_obstacle_threshold = -0.80
 

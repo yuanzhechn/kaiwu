@@ -88,42 +88,6 @@ def _classify_pre_maze_terrain(obs, rl_nav_conf):
     return terrain_id
 
 
-def _maze_wall_anticipation_from_obs(obs, rl_nav_conf):
-    grid = _obs_height_grid(
-        obs,
-        scan_start=int(rl_nav_conf.get("scan_start", 45)),
-        scan_size=int(rl_nav_conf.get("scan_size", 256)),
-    )
-    if grid is None:
-        return None, None
-
-    obstacle_threshold = float(rl_nav_conf.get("maze_anticipate_obstacle_threshold", -0.72))
-    temperature = max(float(rl_nav_conf.get("maze_anticipate_temperature", 0.18)), 1e-6)
-    front_cols = max(1, min(int(rl_nav_conf.get("maze_anticipate_front_cols", 10)), grid.shape[2]))
-    body_y_start = max(0, int(rl_nav_conf.get("maze_anticipate_body_y_start", 3)))
-    body_y_end = min(int(rl_nav_conf.get("maze_anticipate_body_y_end", 13)), grid.shape[1])
-    side_width = max(1, min(int(rl_nav_conf.get("maze_anticipate_side_width", 4)), grid.shape[1] // 2))
-    if body_y_end <= body_y_start:
-        return None, None
-
-    wall_prob = torch.sigmoid((obstacle_threshold - grid[:, :, :front_cols]) / temperature)
-    center_wall = wall_prob[:, body_y_start:body_y_end, :].mean(dim=(1, 2))
-    left_open = 1.0 - wall_prob[:, :side_width, :].mean(dim=(1, 2))
-    right_open = 1.0 - wall_prob[:, -side_width:, :].mean(dim=(1, 2))
-    open_delta = right_open - left_open
-    turn_sign = torch.sign(open_delta)
-
-    goal_start = int(rl_nav_conf.get("goal_start", 301))
-    if obs.shape[-1] > goal_start + 1:
-        goal_turn = torch.sign(obs[:, goal_start + 1])
-        turn_sign = torch.where(torch.abs(open_delta) > 0.06, turn_sign, goal_turn)
-
-    wall_start = float(rl_nav_conf.get("maze_anticipate_wall_start", 0.12))
-    wall_full = float(rl_nav_conf.get("maze_anticipate_wall_full", 0.65))
-    wall_gate = torch.clamp((center_wall - wall_start) / max(wall_full - wall_start, 1e-6), 0.0, 1.0)
-    return wall_gate, turn_sign
-
-
 class Agent(BaseAgent):
     def __init__(self, agent_type="player", device="cuda", logger=None, monitor=None):
         self.cur_model_name = "ActorCritic"
@@ -273,16 +237,6 @@ class Agent(BaseAgent):
                         stairs_command = self.eval_stairs_command.to(device=obs.device, dtype=obs.dtype).expand(obs.shape[0], -1)
                         command = torch.where((terrain_id == 2).unsqueeze(1), stairs_command, command)
             maze_command = self.eval_maze_command.to(device=obs.device, dtype=obs.dtype).expand(obs.shape[0], -1)
-            wall_gate, turn_sign = _maze_wall_anticipation_from_obs(nav_obs, self.eval_rl_nav_conf)
-            if wall_gate is not None and turn_sign is not None:
-                max_yaw = float(self.eval_rl_nav_conf.get("maze_anticipate_yaw_cmd", 1.05))
-                yaw_cmd = torch.clamp(wall_gate * turn_sign * max_yaw, -max_yaw, max_yaw)
-                maze_command = maze_command.clone()
-                maze_command[:, 2] = torch.where(
-                    wall_gate > 0.05,
-                    yaw_cmd,
-                    torch.zeros_like(yaw_cmd),
-                )
             command = torch.where(maze_phase.unsqueeze(1), maze_command, command)
             nav_obs[:, 6:9] = command
             return nav_obs
