@@ -346,7 +346,7 @@ weight = 30.0
 threshold = 0.6
 
 [rewards.task_complete]
-weight = 155.0
+weight = 170.0
 [rewards.task_complete.params]
 threshold = 0.6
 
