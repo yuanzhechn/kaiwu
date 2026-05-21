@@ -1305,7 +1305,7 @@ def _apply_rl_phase_command(
         phase_changed = maze_phase != state["maze_phase"]
         terrain_changed = terrain_phase_speed_enabled & (~maze_phase) & (terrain_id != state["terrain_id"])
         yaw_cleanup = (~wall_active) & (torch.abs(command[:, 2]) > 1e-4)
-        needs_sample = (timer <= 0) | phase_changed | terrain_changed | wall_active | yaw_cleanup | (command[:, 0] <= 0.0)
+        needs_sample = (timer <= 0) | phase_changed | terrain_changed | (command[:, 0] <= 0.0)
 
         if needs_sample.any():
             sampled_pre = _sample_uniform_range(pre_range, (obs.shape[0],), obs.device, obs.dtype)
@@ -1324,16 +1324,16 @@ def _apply_rl_phase_command(
             command = command.clone()
             command[needs_sample, 0] = sampled_vx[needs_sample]
             command[needs_sample, 1] = 0.0
-            if wall_gate is not None and turn_sign is not None:
+            command[needs_sample, 2] = 0.0
+            state["command"] = command
+
+        if wall_active.any() or yaw_cleanup.any():
+            command = command.clone()
+            if wall_gate is not None and turn_sign is not None and wall_active.any():
                 max_yaw = float(rl_nav_conf.get("maze_anticipate_yaw_cmd", 0.85))
                 yaw_cmd = torch.clamp(wall_gate * turn_sign * max_yaw, -max_yaw, max_yaw)
-                command[needs_sample, 2] = torch.where(
-                    wall_active[needs_sample],
-                    yaw_cmd[needs_sample],
-                    torch.zeros_like(command[needs_sample, 2]),
-                )
-            else:
-                command[needs_sample, 2] = 0.0
+                command[wall_active, 2] = yaw_cmd[wall_active]
+            command[yaw_cleanup, 2] = 0.0
             state["command"] = command
 
         state["timer"] = torch.where(
