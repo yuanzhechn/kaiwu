@@ -692,17 +692,31 @@ class RewardProcess(RewardProcessBase):
 
     def _reward_rough_base_height(
         self,
-        target_height: float = 0.40,
-        body_y_start: int = 4,
-        body_y_end: int = 12,
+        target_height: float = 0.39,
+        deadband: float = 0.05,
+        body_y_start: int = 5,
+        body_y_end: int = 11,
         near_x_start: int = 1,
-        near_x_end: int = 10,
+        near_x_end: int = 6,
         delta_quantile: float = 0.85,
         min_delta: float = 0.025,
         full_delta: float = 0.12,
+        terrain_quantile: float = 0.50,
     ):
-        """Extra base-height penalty on stairs/slopes to avoid crawling low."""
+        """Extra terrain-relative base-height penalty on rough terrain."""
+        scanner = self.env.scene.sensors.get("height_scanner")
+        if scanner is None:
+            return torch.zeros(self.env.num_envs, device=self.env.device)
+
         robot = self._get_robot_asset()
+        terrain_z = scanner.data.ray_hits_w[..., 2].view(self.env.num_envs, 16, 16)
+        window = terrain_z[:, body_y_start:body_y_end, near_x_start:near_x_end]
+        if window.shape[1] == 0 or window.shape[2] == 0:
+            return torch.zeros(self.env.num_envs, device=self.env.device)
+
+        local_terrain_z = torch.quantile(window.flatten(1), terrain_quantile, dim=1)
+        relative_height = robot.data.root_pos_w[:, 2] - local_terrain_z
+        excess = torch.clamp(torch.abs(relative_height - target_height) - deadband, min=0.0)
         rough_gate = self._rough_terrain_gate(
             body_y_start=body_y_start,
             body_y_end=body_y_end,
@@ -712,11 +726,11 @@ class RewardProcess(RewardProcessBase):
             min_delta=min_delta,
             full_delta=full_delta,
         )
-        return rough_gate * torch.square(robot.data.root_pos_w[:, 2] - target_height)
+        return rough_gate * torch.square(excess)
 
-    def _reward_rough_calf_to_default(
+    def _reward_rough_calf_symmetry(
         self,
-        deadband: float = 0.20,
+        deadband: float = 0.08,
         body_y_start: int = 4,
         body_y_end: int = 12,
         near_x_start: int = 1,
@@ -725,11 +739,14 @@ class RewardProcess(RewardProcessBase):
         min_delta: float = 0.025,
         full_delta: float = 0.12,
     ):
-        """Penalize excessive third-joint bend on rough terrain."""
+        """Penalize left-right calf asymmetry on rough terrain."""
         robot = self._get_robot_asset()
-        calf_idx = [2, 5, 8, 11]
-        calf_dev = torch.abs(robot.data.joint_pos[:, calf_idx] - robot.data.default_joint_pos[:, calf_idx])
-        excess = torch.clamp(calf_dev - deadband, min=0.0)
+        calf = robot.data.joint_pos[:, [2, 5, 8, 11]]
+        calf_default = robot.data.default_joint_pos[:, [2, 5, 8, 11]]
+        calf_dev = calf - calf_default
+        front_diff = torch.abs(calf_dev[:, 0] - calf_dev[:, 1])
+        rear_diff = torch.abs(calf_dev[:, 2] - calf_dev[:, 3])
+        excess = torch.clamp(torch.stack((front_diff, rear_diff), dim=1) - deadband, min=0.0)
         rough_gate = self._rough_terrain_gate(
             body_y_start=body_y_start,
             body_y_end=body_y_end,
@@ -740,6 +757,32 @@ class RewardProcess(RewardProcessBase):
             full_delta=full_delta,
         )
         return rough_gate * torch.mean(torch.square(excess), dim=1)
+
+    def _reward_rough_lateral_vel(
+        self,
+        command_name: str = "base_velocity",
+        body_y_start: int = 4,
+        body_y_end: int = 12,
+        near_x_start: int = 1,
+        near_x_end: int = 10,
+        delta_quantile: float = 0.85,
+        min_delta: float = 0.025,
+        full_delta: float = 0.12,
+    ):
+        """Extra uncommanded lateral body velocity penalty on rough terrain."""
+        robot = self._get_robot_asset()
+        cmd_vy = self._tracking_command(command_name)[:, 1]
+        lateral_error = robot.data.root_lin_vel_b[:, 1] - cmd_vy
+        rough_gate = self._rough_terrain_gate(
+            body_y_start=body_y_start,
+            body_y_end=body_y_end,
+            near_x_start=near_x_start,
+            near_x_end=near_x_end,
+            delta_quantile=delta_quantile,
+            min_delta=min_delta,
+            full_delta=full_delta,
+        )
+        return rough_gate * torch.square(lateral_error)
 
     def _reward_rough_ang_vel_xy(
         self,
