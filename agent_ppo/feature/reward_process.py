@@ -714,6 +714,33 @@ class RewardProcess(RewardProcessBase):
         )
         return rough_gate * torch.square(robot.data.root_pos_w[:, 2] - target_height)
 
+    def _reward_rough_calf_to_default(
+        self,
+        deadband: float = 0.20,
+        body_y_start: int = 4,
+        body_y_end: int = 12,
+        near_x_start: int = 1,
+        near_x_end: int = 10,
+        delta_quantile: float = 0.85,
+        min_delta: float = 0.025,
+        full_delta: float = 0.12,
+    ):
+        """Penalize excessive third-joint bend on rough terrain."""
+        robot = self._get_robot_asset()
+        calf_idx = [2, 5, 8, 11]
+        calf_dev = torch.abs(robot.data.joint_pos[:, calf_idx] - robot.data.default_joint_pos[:, calf_idx])
+        excess = torch.clamp(calf_dev - deadband, min=0.0)
+        rough_gate = self._rough_terrain_gate(
+            body_y_start=body_y_start,
+            body_y_end=body_y_end,
+            near_x_start=near_x_start,
+            near_x_end=near_x_end,
+            delta_quantile=delta_quantile,
+            min_delta=min_delta,
+            full_delta=full_delta,
+        )
+        return rough_gate * torch.mean(torch.square(excess), dim=1)
+
     def _reward_rough_ang_vel_xy(
         self,
         body_y_start: int = 4,

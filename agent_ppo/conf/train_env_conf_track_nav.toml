@@ -315,6 +315,18 @@ delta_quantile = 0.85
 min_delta = 0.025
 full_delta = 0.12
 
+[rewards.rough_calf_to_default]
+weight = -0.35
+[rewards.rough_calf_to_default.params]
+deadband = 0.20
+body_y_start = 4
+body_y_end = 12
+near_x_start = 1
+near_x_end = 10
+delta_quantile = 0.85
+min_delta = 0.025
+full_delta = 0.12
+
 [rewards.rough_energy]
 weight = -2.2e-5
 [rewards.rough_energy.params]
