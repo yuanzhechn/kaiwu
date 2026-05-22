@@ -661,6 +661,59 @@ class RewardProcess(RewardProcessBase):
         score_hint = posture_weight * pose_score + (1.0 - posture_weight) * energy_score
         return rough_gate * moving_cmd.float() * tracking_score * score_hint
 
+    def _reward_rough_pose_score_formula(
+        self,
+        command_name: str = "base_velocity",
+        min_command: float = 0.15,
+        body_y_start: int = 4,
+        body_y_end: int = 12,
+        near_x_start: int = 1,
+        near_x_end: int = 10,
+        delta_quantile: float = 0.85,
+        min_delta: float = 0.025,
+        full_delta: float = 0.12,
+    ):
+        """Official posture-score bonus focused on rough terrain."""
+        robot = self._get_robot_asset()
+        cmd_speed = torch.linalg.norm(self._tracking_command(command_name)[:, :2], dim=1)
+        roll, pitch = self._quat_to_roll_pitch(robot.data.root_quat_w)
+        pose_deviation = torch.abs(roll) + torch.abs(pitch)
+        pose_deviation = torch.nan_to_num(pose_deviation, nan=0.0, posinf=0.0, neginf=0.0)
+        rough_gate = self._rough_terrain_gate(
+            body_y_start=body_y_start,
+            body_y_end=body_y_end,
+            near_x_start=near_x_start,
+            near_x_end=near_x_end,
+            delta_quantile=delta_quantile,
+            min_delta=min_delta,
+            full_delta=full_delta,
+        )
+        return rough_gate * (cmd_speed > min_command).float() * torch.exp(-5.0 * pose_deviation)
+
+    def _reward_rough_base_height(
+        self,
+        target_height: float = 0.40,
+        body_y_start: int = 4,
+        body_y_end: int = 12,
+        near_x_start: int = 1,
+        near_x_end: int = 10,
+        delta_quantile: float = 0.85,
+        min_delta: float = 0.025,
+        full_delta: float = 0.12,
+    ):
+        """Extra base-height penalty on stairs/slopes to avoid crawling low."""
+        robot = self._get_robot_asset()
+        rough_gate = self._rough_terrain_gate(
+            body_y_start=body_y_start,
+            body_y_end=body_y_end,
+            near_x_start=near_x_start,
+            near_x_end=near_x_end,
+            delta_quantile=delta_quantile,
+            min_delta=min_delta,
+            full_delta=full_delta,
+        )
+        return rough_gate * torch.square(robot.data.root_pos_w[:, 2] - target_height)
+
     def _reward_rough_ang_vel_xy(
         self,
         body_y_start: int = 4,

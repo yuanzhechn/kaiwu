@@ -254,12 +254,25 @@ power_scale = 55.0
 posture_weight = 0.35
 
 [rewards.rough_score_guidance]
-weight = 0.48
+weight = 0.50
 [rewards.rough_score_guidance.params]
 command_name = "base_velocity"
 min_command = 0.15
 tracking_std = 0.90
-posture_weight = 0.38
+posture_weight = 0.44
+body_y_start = 4
+body_y_end = 12
+near_x_start = 1
+near_x_end = 10
+delta_quantile = 0.85
+min_delta = 0.025
+full_delta = 0.12
+
+[rewards.rough_pose_score_formula]
+weight = 0.32
+[rewards.rough_pose_score_formula.params]
+command_name = "base_velocity"
+min_command = 0.15
 body_y_start = 4
 body_y_end = 12
 near_x_start = 1
@@ -280,8 +293,20 @@ min_delta = 0.025
 full_delta = 0.12
 
 [rewards.rough_roll_pitch_abs]
-weight = -0.145
+weight = -0.17
 [rewards.rough_roll_pitch_abs.params]
+body_y_start = 4
+body_y_end = 12
+near_x_start = 1
+near_x_end = 10
+delta_quantile = 0.85
+min_delta = 0.025
+full_delta = 0.12
+
+[rewards.rough_base_height]
+weight = -0.32
+[rewards.rough_base_height.params]
+target_height = 0.40
 body_y_start = 4
 body_y_end = 12
 near_x_start = 1
