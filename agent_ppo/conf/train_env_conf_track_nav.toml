@@ -24,7 +24,7 @@ max_init_terrain_level = 0
 [terrain.level_mix]
 enabled = true
 levels = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
-weights = [0.025, 0.035, 0.055, 0.075, 0.09, 0.12, 0.17, 0.18, 0.17, 0.08]
+weights = [0.02, 0.03, 0.045, 0.065, 0.085, 0.115, 0.17, 0.18, 0.18, 0.11]
 pool_size = 100
 
 [terrain.track]
@@ -66,10 +66,10 @@ enabled = false
 
 [rl_navigation]
 phase_command_enabled = true
-pre_maze_lin_vel_x = [1.16, 1.40]
-slope_lin_vel_x = [1.08, 1.30]
-stairs_lin_vel_x = [0.82, 1.02]
-maze_lin_vel_x = [1.20, 1.45]
+pre_maze_lin_vel_x = [1.12, 1.34]
+slope_lin_vel_x = [1.02, 1.24]
+stairs_lin_vel_x = [0.76, 0.94]
+maze_lin_vel_x = [1.16, 1.38]
 phase_maze_goal_dist_gate = 14.0
 phase_command_resample_steps = 160
 terrain_phase_speed_enabled = true
@@ -139,7 +139,7 @@ weight = -0.48
 weight = -6.0e-7
 
 [rewards.energy]
-weight = -3.2e-5
+weight = -3.5e-5
 
 [rewards.joint_torques]
 weight = -1.5e-4
@@ -153,10 +153,10 @@ weight = -0.20
 target_height = 0.38
 
 [rewards.action_rate]
-weight = -0.020
+weight = -0.022
 
 [rewards.action_smoothness]
-weight = -0.020
+weight = -0.023
 
 [rewards.undesired_contacts]
 weight = -0.3
@@ -206,16 +206,16 @@ command_name = "base_velocity"
 threshold = 0.18
 
 [rewards.feet_slide]
-weight = -0.12
+weight = -0.15
 
 [rewards.feet_stumble]
 weight = -0.10
 
 [rewards.dof_vel]
-weight = -1.0e-3
+weight = -1.15e-3
 
 [rewards.base_lateral_vel]
-weight = -0.35
+weight = -0.42
 
 [rewards.air_time_variance_penalty]
 weight = -0.55
@@ -254,12 +254,12 @@ power_scale = 55.0
 posture_weight = 0.35
 
 [rewards.rough_score_guidance]
-weight = 0.40
+weight = 0.48
 [rewards.rough_score_guidance.params]
 command_name = "base_velocity"
 min_command = 0.15
-tracking_std = 0.85
-posture_weight = 0.32
+tracking_std = 0.90
+posture_weight = 0.38
 body_y_start = 4
 body_y_end = 12
 near_x_start = 1
@@ -269,7 +269,7 @@ min_delta = 0.025
 full_delta = 0.12
 
 [rewards.rough_ang_vel_xy]
-weight = -0.04
+weight = -0.05
 [rewards.rough_ang_vel_xy.params]
 body_y_start = 4
 body_y_end = 12
@@ -280,7 +280,7 @@ min_delta = 0.025
 full_delta = 0.12
 
 [rewards.rough_roll_pitch_abs]
-weight = -0.12
+weight = -0.145
 [rewards.rough_roll_pitch_abs.params]
 body_y_start = 4
 body_y_end = 12
@@ -291,7 +291,7 @@ min_delta = 0.025
 full_delta = 0.12
 
 [rewards.rough_energy]
-weight = -1.8e-5
+weight = -2.2e-5
 [rewards.rough_energy.params]
 body_y_start = 4
 body_y_end = 12
@@ -346,7 +346,7 @@ weight = 30.0
 threshold = 0.6
 
 [rewards.task_complete]
-weight = 170.0
+weight = 155.0
 [rewards.task_complete.params]
 threshold = 0.6
 
