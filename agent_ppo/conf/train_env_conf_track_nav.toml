@@ -221,13 +221,13 @@ weight = -0.42
 weight = -0.55
 
 [rewards.feet_clearance]
-weight = 0.23
+weight = 0.18
 [rewards.feet_clearance.params]
 command_name = "base_velocity"
-target_height = 0.105
-std = 0.065
+target_height = 0.095
+std = 0.06
 terrain_height_scale = 0.85
-max_terrain_extra_height = 0.16
+max_terrain_extra_height = 0.14
 speed_height_scale = 0.005
 body_y_start = 5
 body_y_end = 11
@@ -236,10 +236,10 @@ near_x_end = 10
 delta_quantile = 0.85
 
 [rewards.feet_swing_forward]
-weight = 0.11
+weight = 0.08
 [rewards.feet_swing_forward.params]
 command_name = "base_velocity"
-target_forward = 0.14
+target_forward = 0.12
 std = 0.08
 min_command = 0.10
 
@@ -254,12 +254,12 @@ power_scale = 55.0
 posture_weight = 0.35
 
 [rewards.rough_score_guidance]
-weight = 0.56
+weight = 0.50
 [rewards.rough_score_guidance.params]
 command_name = "base_velocity"
 min_command = 0.15
 tracking_std = 0.90
-posture_weight = 0.52
+posture_weight = 0.44
 body_y_start = 4
 body_y_end = 12
 near_x_start = 1
@@ -269,7 +269,7 @@ min_delta = 0.025
 full_delta = 0.12
 
 [rewards.rough_pose_score_formula]
-weight = 0.45
+weight = 0.32
 [rewards.rough_pose_score_formula.params]
 command_name = "base_velocity"
 min_command = 0.15
@@ -293,7 +293,7 @@ min_delta = 0.025
 full_delta = 0.12
 
 [rewards.rough_roll_pitch_abs]
-weight = -0.06
+weight = -0.17
 [rewards.rough_roll_pitch_abs.params]
 body_y_start = 4
 body_y_end = 12
@@ -304,23 +304,9 @@ min_delta = 0.025
 full_delta = 0.12
 
 [rewards.rough_base_height]
-weight = -0.18
+weight = -0.32
 [rewards.rough_base_height.params]
-target_height = 0.39
-deadband = 0.05
-body_y_start = 5
-body_y_end = 11
-near_x_start = 1
-near_x_end = 6
-delta_quantile = 0.85
-min_delta = 0.025
-full_delta = 0.12
-terrain_quantile = 0.50
-
-[rewards.rough_calf_symmetry]
-weight = -0.08
-[rewards.rough_calf_symmetry.params]
-deadband = 0.08
+target_height = 0.40
 body_y_start = 4
 body_y_end = 12
 near_x_start = 1
