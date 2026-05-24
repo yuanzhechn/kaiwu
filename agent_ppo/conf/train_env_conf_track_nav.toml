@@ -24,7 +24,7 @@ max_init_terrain_level = 0
 [terrain.level_mix]
 enabled = true
 levels = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
-weights = [0.02, 0.03, 0.045, 0.065, 0.085, 0.115, 0.17, 0.18, 0.18, 0.11]
+weights = [0.015, 0.025, 0.035, 0.055, 0.075, 0.105, 0.165, 0.185, 0.185, 0.155]
 pool_size = 100
 
 [terrain.track]
@@ -136,10 +136,10 @@ weight = -0.52
 weight = -0.48
 
 [rewards.joint_acc]
-weight = -6.0e-7
+weight = -6.5e-7
 
 [rewards.energy]
-weight = -3.5e-5
+weight = -3.8e-5
 
 [rewards.joint_torques]
 weight = -1.5e-4
@@ -212,7 +212,7 @@ weight = -0.15
 weight = -0.10
 
 [rewards.dof_vel]
-weight = -1.15e-3
+weight = -1.25e-3
 
 [rewards.base_lateral_vel]
 weight = -0.42
@@ -259,7 +259,7 @@ weight = 0.50
 command_name = "base_velocity"
 min_command = 0.15
 tracking_std = 0.90
-posture_weight = 0.44
+posture_weight = 0.46
 body_y_start = 4
 body_y_end = 12
 near_x_start = 1
@@ -269,7 +269,7 @@ min_delta = 0.025
 full_delta = 0.12
 
 [rewards.rough_pose_score_formula]
-weight = 0.32
+weight = 0.36
 [rewards.rough_pose_score_formula.params]
 command_name = "base_velocity"
 min_command = 0.15
@@ -282,7 +282,7 @@ min_delta = 0.025
 full_delta = 0.12
 
 [rewards.rough_ang_vel_xy]
-weight = -0.05
+weight = -0.06
 [rewards.rough_ang_vel_xy.params]
 body_y_start = 4
 body_y_end = 12
@@ -293,7 +293,7 @@ min_delta = 0.025
 full_delta = 0.12
 
 [rewards.rough_roll_pitch_abs]
-weight = -0.17
+weight = -0.19
 [rewards.rough_roll_pitch_abs.params]
 body_y_start = 4
 body_y_end = 12
@@ -316,7 +316,7 @@ min_delta = 0.025
 full_delta = 0.12
 
 [rewards.rough_energy]
-weight = -2.2e-5
+weight = -2.8e-5
 [rewards.rough_energy.params]
 body_y_start = 4
 body_y_end = 12
