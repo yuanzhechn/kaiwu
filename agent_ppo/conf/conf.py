@@ -150,15 +150,16 @@ class TrackNavConfig(StageConfig):
     task_type = "track"
     num_goal_obs = 3   # goal direction (2D) + goal distance (1D)
     num_critic_observations = 319  # 316 + 3
-    lr = 1.5e-5
-    num_learning_epochs = 3
+    lr = 2.5e-5
+    num_learning_epochs = 4
     num_mini_batches = 4
     num_steps_per_env = 48
-    entropy_coef = 0.0008
-    desired_kl = 0.003
-    init_noise_std = 0.80
-    min_normalized_std = [0.05, 0.025, 0.05] * 4
-    max_normalized_std = [0.24, 0.14, 0.24] * 4
+    clip_param = 0.24
+    entropy_coef = 0.003
+    desired_kl = 0.006
+    init_noise_std = 0.95
+    min_normalized_std = [0.07, 0.035, 0.07] * 4
+    max_normalized_std = [0.34, 0.20, 0.34] * 4
     model_save_interval = 20
 
 
