@@ -26,6 +26,8 @@ from tools.train_env_conf_validate import check_usr_conf
 
 
 class Agent(BaseAgent):
+    ACTION_CLIP = 6.0
+
     def __init__(self, agent_type="player", device="cuda", logger=None, monitor=None):
         self.cur_model_name = "ActorCritic"
         self.device = device
@@ -105,6 +107,9 @@ class Agent(BaseAgent):
             entropy_coef=stage.entropy_coef,
         )
 
+    def _clip_actions(self, actions):
+        return torch.clip(actions, -self.ACTION_CLIP, self.ACTION_CLIP)
+
     def exploit(self, list_obs_data):
         """
         Exploit learned policy for action selection in evaluation mode.
@@ -113,6 +118,7 @@ class Agent(BaseAgent):
         (obs) = list_obs_data
         with torch.no_grad():
             actions = self.algorithm.actor_critic.act_inference(obs)
+            actions = self._clip_actions(actions)
             return [ActData(action=actions)]
 
     def learn(self, list_sample_data=None):
@@ -136,6 +142,7 @@ class Agent(BaseAgent):
 
         with torch.no_grad():
             actions = self.algorithm.actor_critic.act(obs)
+            actions = self._clip_actions(actions)
             values = self.algorithm.actor_critic.evaluate(critic_obs)
             log_probs = self.algorithm.actor_critic.get_actions_log_prob(actions)
             action_mean = self.algorithm.actor_critic.action_mean.detach()

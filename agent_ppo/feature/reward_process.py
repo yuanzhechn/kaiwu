@@ -142,6 +142,125 @@ class RewardProcess(RewardProcessBase):
         quality = posture_quality * height_quality
         return vel * quality
 
+    def _reward_straight_forward_velocity(
+        self,
+        command_name: str = "base_velocity",
+        min_command: float = 0.1,
+        yaw_std: float = 0.25,
+        lateral_std: float = 0.2,
+    ):
+        robot = self._get_robot_asset()
+        cmd = self.env.command_manager.get_command(command_name)
+        has_forward_cmd = (cmd[:, 0] > min_command).float()
+
+        forward_vel = torch.clip(robot.data.root_lin_vel_b[:, 0], min=0.0)
+        yaw_rate = torch.abs(robot.data.root_ang_vel_b[:, 2])
+        lateral_vel = torch.abs(robot.data.root_lin_vel_b[:, 1])
+
+        straight_quality = torch.exp(-yaw_rate / yaw_std) * torch.exp(-lateral_vel / lateral_std)
+        return forward_vel * straight_quality * has_forward_cmd
+
+    def _reward_turn_in_place_penalty(
+        self,
+        command_name: str = "base_velocity",
+        min_command: float = 0.1,
+        yaw_deadband: float = 0.12,
+        stall_speed: float = 0.35,
+        stall_gain: float = 2.0,
+        left_turn_weight: float = 1.5,
+        lateral_deadband: float = 0.08,
+        lateral_weight: float = 0.8,
+    ):
+        robot = self._get_robot_asset()
+        cmd = self.env.command_manager.get_command(command_name)
+        has_forward_cmd = (cmd[:, 0] > min_command).float()
+
+        forward_vel = torch.clip(robot.data.root_lin_vel_b[:, 0], min=0.0)
+        yaw_rate = robot.data.root_ang_vel_b[:, 2]
+        abs_yaw_excess = torch.clip(torch.abs(yaw_rate) - yaw_deadband, min=0.0)
+        left_yaw_excess = torch.clip(yaw_rate - yaw_deadband, min=0.0)
+        lateral_excess = torch.clip(torch.abs(robot.data.root_lin_vel_b[:, 1]) - lateral_deadband, min=0.0)
+
+        stall_factor = torch.clip((stall_speed - forward_vel) / stall_speed, min=0.0, max=1.0)
+        yaw_penalty = abs_yaw_excess.square() * (1.0 + stall_gain * stall_factor)
+        left_bias_penalty = left_turn_weight * left_yaw_excess.square()
+        lateral_penalty = lateral_weight * lateral_excess.square()
+        return (yaw_penalty + left_bias_penalty + lateral_penalty) * has_forward_cmd
+
+    def _reward_spiral_climb_penalty(
+        self,
+        command_name: str = "base_velocity",
+        min_command: float = 0.1,
+        climb_vel_threshold: float = 0.03,
+        climb_vel_scale: float = 0.25,
+        yaw_deadband: float = 0.08,
+        left_turn_weight: float = 1.8,
+        lateral_deadband: float = 0.06,
+        lateral_weight: float = 1.0,
+    ):
+        robot = self._get_robot_asset()
+        cmd = self.env.command_manager.get_command(command_name)
+        has_forward_cmd = (cmd[:, 0] > min_command).float()
+
+        root_vel_w = getattr(robot.data, "root_lin_vel_w", None)
+        if root_vel_w is None:
+            root_vel_w = robot.data.root_lin_vel_b
+        climb_vel = torch.clip(root_vel_w[:, 2] - climb_vel_threshold, min=0.0)
+        climb_factor = torch.clip(climb_vel / climb_vel_scale, min=0.0, max=1.0)
+
+        yaw_rate = robot.data.root_ang_vel_b[:, 2]
+        abs_yaw_excess = torch.clip(torch.abs(yaw_rate) - yaw_deadband, min=0.0)
+        left_yaw_excess = torch.clip(yaw_rate - yaw_deadband, min=0.0)
+        lateral_excess = torch.clip(torch.abs(robot.data.root_lin_vel_b[:, 1]) - lateral_deadband, min=0.0)
+
+        yaw_penalty = abs_yaw_excess.square() + left_turn_weight * left_yaw_excess.square()
+        lateral_penalty = lateral_weight * lateral_excess.square()
+        return (yaw_penalty + lateral_penalty) * climb_factor * has_forward_cmd
+
+    def _reward_forward_stall_penalty(
+        self,
+        command_name: str = "base_velocity",
+        min_command: float = 0.1,
+        min_forward_speed: float = 0.18,
+        deadband: float = 0.03,
+    ):
+        robot = self._get_robot_asset()
+        cmd = self.env.command_manager.get_command(command_name)
+        has_forward_cmd = (cmd[:, 0] > min_command).float()
+
+        forward_vel = torch.clip(robot.data.root_lin_vel_b[:, 0], min=0.0)
+        stall = torch.clip(min_forward_speed - forward_vel, min=0.0)
+        return torch.clip(stall - deadband, min=0.0).square() * has_forward_cmd
+
+    def _reward_swing_foot_clearance(
+        self,
+        command_name: str = "base_velocity",
+        target_height: float = 0.12,
+        base_height_target: float = 0.38,
+        min_air_time: float = 0.03,
+    ):
+        sensor_cfg = self._get_foot_sensor_cfg()
+        contact_sensor = self.env.scene.sensors[sensor_cfg.name]
+        if not getattr(contact_sensor.cfg, "track_air_time", False):
+            return torch.zeros(self.env.num_envs, device=self.env.device)
+
+        asset_cfg = self._get_foot_asset_cfg()
+        asset = self.env.scene[asset_cfg.name]
+        robot = self._get_robot_asset()
+
+        cmd = self.env.command_manager.get_command(command_name)
+        is_moving = (torch.norm(cmd[:, :2], dim=1) > 0.1).float()
+
+        air_time = contact_sensor.data.current_air_time[:, sensor_cfg.body_ids]
+        swing = (air_time > min_air_time).float()
+
+        foot_z = asset.data.body_pos_w[:, asset_cfg.body_ids, 2]
+        ground_z = robot.data.root_pos_w[:, 2:3] - base_height_target
+        clearance = torch.clip(foot_z - ground_z, min=0.0)
+        clearance_score = torch.clip(clearance / target_height, min=0.0, max=1.0)
+
+        return torch.sum(clearance_score * swing, dim=1) * is_moving
+
     def _reward_x_command_hip_regular(self):
         """Penalize asymmetric hip joints during forward movement.
 
