@@ -196,9 +196,9 @@ weight = -2.5e-7
 weight = -1e-4
 
 [rewards.dof_pos_limits]
-# Penalty when joints approach position limits.
-# 接近关节位置极限时的惩罚
-weight = -2.0
+# Penalty when joints approach position limits (aligned with unitree official -10.0).
+# 接近关节位置极限时的惩罚（对齐 unitree 官方 -10.0）
+weight = -10.0
 
 # --- Negative: action smoothness ---
 # --- 负向：动作平滑 ---
@@ -217,6 +217,16 @@ weight = -1.0
 threshold = 1
 
 # --- Extra: anti-tipping ---
+# --- 步态：长步幅奖励 (unitree 官方核心 reward) ---
+# 仅在脚初次触地时给予奖励，滞空时间 > threshold 的部分作为奖励
+# 鼓励清晰的 swing/stance 交替，自然形成稳定步态
+[rewards.feet_air_time]
+weight = 1.0
+[rewards.feet_air_time.params]
+command_name = "base_velocity"
+# 最小滞空时间阈值 (s)，超过此值才给奖励；对齐 unitree 的 0.5s
+threshold = 0.5
+
 # --- 额外：防倾倒 ---
 [rewards.flat_orientation]
 # Penalty on deviation from flat base orientation.

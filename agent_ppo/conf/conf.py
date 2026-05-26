@@ -66,8 +66,6 @@ class StageConfig:
     init_noise_std = 1.0
     min_normalized_std = [0.05, 0.02, 0.05] * 4
     max_normalized_std = [1.2, 0.8, 1.2] * 4
-    lr_warmup_steps = 0
-    schedule = "fixed"
 
     # --- Saving
     # 保存 ---
@@ -112,12 +110,6 @@ class LocomotionConfig(StageConfig):
 
     name = "locomotion"
     task_type = "standard"
-    num_steps_per_env = 48
-    num_mini_batches = 4
-    num_learning_epochs = 5
-    min_normalized_std = [0.04, 0.03, 0.04] * 4
-    entropy_coef = 0.005
-    lr_warmup_steps = 200
 
 
 class StairConservativeConfig(StageConfig):
@@ -158,22 +150,17 @@ class TrackNavConfig(StageConfig):
     task_type = "track"
     num_goal_obs = 3   # goal direction (2D) + goal distance (1D)
     num_critic_observations = 319  # 316 + 3
-    lr = 8e-5
-    num_learning_epochs = 3
+    lr = 2.5e-5
+    num_learning_epochs = 4
     num_mini_batches = 4
     num_steps_per_env = 48
-    clip_param = 0.16
-    entropy_coef = 0.006
+    clip_param = 0.24
+    entropy_coef = 0.003
     desired_kl = 0.006
-    schedule = "adaptive"
-    init_noise_std = 0.75
-    min_normalized_std = [0.05, 0.025, 0.05] * 4
-    max_normalized_std = [0.36, 0.24, 0.36] * 4
-    adaptive_lr_min = 1e-6
-    adaptive_lr_max = 1.2e-4
-    adaptive_lr_step = 1.2
+    init_noise_std = 0.95
+    min_normalized_std = [0.07, 0.035, 0.07] * 4
+    max_normalized_std = [0.34, 0.20, 0.34] * 4
     model_save_interval = 20
-    lr_warmup_steps = 10
 
 
 class Config:

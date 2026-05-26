@@ -20,6 +20,20 @@ class RewardProcess(RewardProcessBase):
     def _tracking_command(self, command_name: str = "base_velocity"):
         return self.env.command_manager.get_command(command_name)
 
+    @staticmethod
+    def _quat_to_roll_pitch(quat: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """Extract roll and pitch from WXYZ quaternions, matching BaseScorer."""
+        w, x, y, z = quat[:, 0], quat[:, 1], quat[:, 2], quat[:, 3]
+
+        sinr_cosp = 2.0 * (w * x + y * z)
+        cosr_cosp = 1.0 - 2.0 * (x * x + y * y)
+        roll = torch.atan2(sinr_cosp, cosr_cosp)
+
+        sinp = 2.0 * (w * y - z * x)
+        sinp = torch.clamp(sinp, -1.0, 1.0)
+        pitch = torch.asin(sinp)
+        return roll, pitch
+
     # -----------------------------------------------------------------------
     # Locomotion quality rewards
     # 运动质量奖励
@@ -30,6 +44,33 @@ class RewardProcess(RewardProcessBase):
         cmd = self._tracking_command(command_name)
         error = cmd[:, :2] - asset.data.root_lin_vel_b[:, :2]
         return torch.exp(-torch.sum(torch.square(error), dim=1) / max(std * std, 1e-6))
+
+    def _reward_command_speed_advantage(
+        self,
+        command_name: str = "base_velocity",
+        deadband: float = 0.03,
+        surplus_scale: float = 0.35,
+        lag_scale: float = 0.35,
+        max_surplus: float = 0.60,
+        max_lag: float = 0.60,
+        lag_penalty_scale: float = 1.0,
+        min_command: float = 0.10,
+    ):
+        """Signed forward-speed reward around the published command.
+
+        If actual vx is below commanded vx, this returns a negative penalty.
+        If actual vx is above commanded vx, this returns a positive reward that
+        grows with surplus speed, with a cap to avoid overwhelming posture.
+        """
+        asset = self._get_robot_asset()
+        cmd_vx = self._tracking_command(command_name)[:, 0]
+        actual_vx = asset.data.root_lin_vel_b[:, 0]
+
+        surplus = actual_vx - cmd_vx
+        faster = torch.clamp(surplus - deadband, min=0.0, max=max_surplus) / max(surplus_scale, 1e-6)
+        slower = torch.clamp(-surplus - deadband, min=0.0, max=max_lag) / max(lag_scale, 1e-6)
+        active = cmd_vx > min_command
+        return active.float() * (faster - lag_penalty_scale * slower)
 
     def _reward_track_ang_vel_z(self, std: float = 0.25, command_name: str = "base_velocity"):
         asset = self._get_robot_asset()
@@ -276,51 +317,19 @@ class RewardProcess(RewardProcessBase):
         )
         return commanded_to_move.float() * stillness
 
-    def _platform_pose_deviation(self):
-        """Per-step scorer pose deviation: |roll| + |pitch| from WXYZ quat."""
-        asset = self._get_robot_asset()
-        quat = asset.data.root_quat_w
-        qw, qx, qy, qz = quat[:, 0], quat[:, 1], quat[:, 2], quat[:, 3]
-
-        sinr_cosp = 2.0 * (qw * qx + qy * qz)
-        cosr_cosp = 1.0 - 2.0 * (qx * qx + qy * qy)
-        roll = torch.atan2(sinr_cosp, cosr_cosp)
-
-        sinp = 2.0 * (qw * qy - qz * qx)
-        pitch = torch.asin(torch.clamp(sinp, -1.0, 1.0))
-
-        deviation = torch.abs(roll) + torch.abs(pitch)
-        return torch.nan_to_num(deviation, nan=0.0, posinf=0.0, neginf=0.0)
-
-    def _platform_energy(self):
-        """Per-step scorer energy: sum(|joint_vel| * |applied_torque|)."""
-        asset = self._get_robot_asset()
-        energy = torch.sum(torch.abs(asset.data.applied_torque * asset.data.joint_vel), dim=1)
-        return torch.nan_to_num(energy, nan=0.0, posinf=0.0, neginf=0.0)
-
-    def _reward_platform_pose_deviation(self):
-        """Direct penalty term for the platform pose-score numerator."""
-        return self._platform_pose_deviation()
-
     def _reward_score_guidance(
         self,
         command_name: str = "base_velocity",
         min_command: float = 0.15,
         tracking_std: float = 0.35,
-        posture_std=None,
-        power_scale=None,
-        posture_weight: float = 0.67,
-        pose_scale: float = 5.0,
-        energy_scale: float = 0.01,
+        posture_std: float = 0.25,
+        power_scale: float = 35.0,
+        posture_weight: float = 0.6,
     ):
-        """Small bounded bonus aligned with platform pose and energy scores.
+        """Small bounded bonus aligned with time, posture, and energy scores.
 
-        Platform scoring uses:
-          pose_score = exp(-5 * mean(|roll| + |pitch|))
-          energy_score = exp(-0.01 * mean(sum(|joint_vel| * |torque|)))
-
-        The velocity and movement gates prevent standing still from earning the
-        quality bonus during navigation training.
+        The tracking gate prevents the policy from earning the posture/energy bonus
+        by standing still when it has a movement command.
         """
         asset = self._get_robot_asset()
         cmd = self._tracking_command(command_name)
@@ -328,89 +337,22 @@ class RewardProcess(RewardProcessBase):
         cmd_xy = cmd[:, :2]
         actual_xy = asset.data.root_lin_vel_b[:, :2]
         cmd_speed = torch.linalg.norm(cmd_xy, dim=1)
-        actual_speed = torch.linalg.norm(actual_xy, dim=1)
         moving_cmd = cmd_speed > min_command
-        moving_gate = torch.clamp(actual_speed / max(min_command, 1e-6), min=0.0, max=1.0)
 
         vel_error = torch.sum(torch.square(cmd_xy - actual_xy), dim=1)
         tracking_score = torch.exp(-vel_error / max(tracking_std * tracking_std, 1e-6))
 
-        pose_deviation = self._platform_pose_deviation()
-        pose_score = torch.exp(-max(pose_scale, 1e-6) * pose_deviation)
+        roll, pitch = self._quat_to_roll_pitch(asset.data.root_quat_w)
+        pose_deviation = torch.abs(roll) + torch.abs(pitch)
+        pose_deviation = torch.nan_to_num(pose_deviation, nan=0.0, posinf=0.0, neginf=0.0)
+        posture_score = torch.exp(-5.0 * pose_deviation)
 
-        power = self._platform_energy()
-        if energy_scale is None:
-            energy_scale = 1.0 / max(float(power_scale), 1e-6) if power_scale is not None else 0.01
-        energy_score = torch.exp(-max(float(energy_scale), 1e-9) * power)
+        power = torch.sum(torch.abs(asset.data.applied_torque * asset.data.joint_vel), dim=1)
+        energy_score = torch.exp(-power / max(power_scale, 1e-6))
 
         posture_weight = min(max(posture_weight, 0.0), 1.0)
-        score_hint = posture_weight * pose_score + (1.0 - posture_weight) * energy_score
-        return moving_cmd.float() * moving_gate * tracking_score * score_hint
-
-    def _reward_platform_quality_terminal(
-        self,
-        threshold: float = 0.6,
-        pose_scale: float = 5.0,
-        energy_scale: float = 0.01,
-        time_weight: float = 0.4,
-        pose_weight: float = 0.4,
-        energy_weight: float = 0.2,
-    ):
-        """Terminal bonus that mirrors the platform Track score on completion.
-
-        The dense terms shape every step, while this terminal term ranks finished
-        episodes by the same quality mixture used by the scorer:
-        0.4*time_score + 0.4*pose_score + 0.2*energy_score.
-        """
-        num_envs = self.env.num_envs
-        device = self.env.device
-        if (
-            not hasattr(self.env, "_platform_quality_pose_accum")
-            or self.env._platform_quality_pose_accum.shape[0] != num_envs
-        ):
-            self.env._platform_quality_pose_accum = torch.zeros(num_envs, device=device)
-            self.env._platform_quality_energy_accum = torch.zeros(num_envs, device=device)
-            self.env._platform_quality_steps = torch.zeros(num_envs, device=device)
-            self.env._platform_quality_emitted = torch.zeros(num_envs, dtype=torch.bool, device=device)
-
-        self.env._platform_quality_pose_accum += self._platform_pose_deviation()
-        self.env._platform_quality_energy_accum += self._platform_energy()
-        self.env._platform_quality_steps += 1.0
-
-        if not hasattr(self.env, "goal_positions") or self.env.goal_positions is None:
-            return torch.zeros(num_envs, device=device)
-
-        robot = self._get_robot_asset()
-        dist = torch.norm(self.env.goal_positions[:, :2] - robot.data.root_pos_w[:, :2], dim=1)
-        complete_now = (dist < threshold) & ~self.env._platform_quality_emitted
-
-        steps = torch.clamp(self.env._platform_quality_steps, min=1.0)
-        max_steps = getattr(self.env, "max_episode_length", None)
-        if max_steps is None:
-            max_steps = getattr(getattr(self.env, "cfg", None), "episode_length_s", 120.0) * 50.0
-        max_steps = max(float(max_steps), 1.0)
-
-        mean_pose = self.env._platform_quality_pose_accum / steps
-        mean_energy = self.env._platform_quality_energy_accum / steps
-        time_score = torch.clamp(1.0 - steps / max_steps, min=0.0, max=1.0)
-        pose_score = torch.exp(-max(pose_scale, 1e-6) * mean_pose)
-        energy_score = torch.exp(-max(energy_scale, 1e-9) * mean_energy)
-        quality = time_weight * time_score + pose_weight * pose_score + energy_weight * energy_score
-
-        reward = torch.where(complete_now, quality, torch.zeros_like(quality))
-        self.env._platform_quality_emitted |= complete_now
-
-        try:
-            done = self.env.termination_manager.terminated | self.env.termination_manager.time_outs
-            if done.any():
-                self.env._platform_quality_pose_accum[done] = 0.0
-                self.env._platform_quality_energy_accum[done] = 0.0
-                self.env._platform_quality_steps[done] = 0.0
-                self.env._platform_quality_emitted[done] = False
-        except Exception:
-            pass
-
-        return reward
+        score_hint = posture_weight * posture_score + (1.0 - posture_weight) * energy_score
+        return moving_cmd.float() * tracking_score * score_hint
 
     def _reward_feet_stumble(self):
         """Penalize feet hitting vertical surfaces (stair edges, walls).
@@ -463,10 +405,13 @@ class RewardProcess(RewardProcessBase):
         asset = self._get_robot_asset()
         return torch.sum(torch.abs(asset.data.applied_torque * asset.data.joint_vel), dim=1)
 
-    def _reward_roll_pitch_abs(self):
-        """Direct penalty for the official posture score angle error."""
-        roll, pitch = self._root_roll_pitch()
-        return torch.abs(roll) + torch.abs(pitch)
+    def _reward_pose_score_formula(self):
+        """Platform-aligned posture score: exp(-5 * (|roll| + |pitch|))."""
+        asset = self._get_robot_asset()
+        roll, pitch = self._quat_to_roll_pitch(asset.data.root_quat_w)
+        pose_deviation = torch.abs(roll) + torch.abs(pitch)
+        pose_deviation = torch.nan_to_num(pose_deviation, nan=0.0, posinf=0.0, neginf=0.0)
+        return torch.exp(-5.0 * pose_deviation)
 
     def _reward_correct_base_height(self, target_height: float = 0.38):
         """Penalize deviation of base height from target (squared).
@@ -644,14 +589,6 @@ class RewardProcess(RewardProcessBase):
         scan = scanner.data.pos_w[:, 2:3] - scanner.data.ray_hits_w[..., 2]
         return scan.view(self.env.num_envs, 16, 16)
 
-    def _root_roll_pitch(self):
-        robot = self._get_robot_asset()
-        quat = robot.data.root_quat_w
-        w, x, y, z = quat[:, 0], quat[:, 1], quat[:, 2], quat[:, 3]
-        roll = torch.atan2(2.0 * (w * x + y * z), 1.0 - 2.0 * (x * x + y * y))
-        pitch = torch.asin(torch.clamp(2.0 * (w * y - z * x), -1.0, 1.0))
-        return roll, pitch
-
     def _rough_terrain_gate(
         self,
         body_y_start: int = 4,
@@ -679,12 +616,6 @@ class RewardProcess(RewardProcessBase):
         denom = max(full_delta - min_delta, 1e-6)
         return torch.clamp((local_delta - min_delta) / denom, 0.0, 1.0)
 
-    def _goal_vector_body(self):
-        local_goal, dist = self._goal_delta_body()
-        denom = torch.clamp(dist, min=1e-6).unsqueeze(1)
-        goal_dir = local_goal / denom
-        return local_goal, dist, goal_dir
-
     def _reward_rough_score_guidance(
         self,
         command_name: str = "base_velocity",
@@ -710,8 +641,10 @@ class RewardProcess(RewardProcessBase):
         vel_error = torch.sum(torch.square(cmd_xy - actual_xy), dim=1)
         tracking_score = torch.exp(-vel_error / max(tracking_std * tracking_std, 1e-6))
 
-        roll, pitch = self._root_roll_pitch()
-        pose_score = torch.exp(-5.0 * (torch.abs(roll) + torch.abs(pitch)))
+        roll, pitch = self._quat_to_roll_pitch(robot.data.root_quat_w)
+        pose_deviation = torch.abs(roll) + torch.abs(pitch)
+        pose_deviation = torch.nan_to_num(pose_deviation, nan=0.0, posinf=0.0, neginf=0.0)
+        pose_score = torch.exp(-5.0 * pose_deviation)
         power = torch.sum(torch.abs(robot.data.applied_torque * robot.data.joint_vel), dim=1)
         energy_score = torch.exp(-0.01 * power)
 
@@ -727,6 +660,59 @@ class RewardProcess(RewardProcessBase):
         posture_weight = min(max(posture_weight, 0.0), 1.0)
         score_hint = posture_weight * pose_score + (1.0 - posture_weight) * energy_score
         return rough_gate * moving_cmd.float() * tracking_score * score_hint
+
+    def _reward_rough_pose_score_formula(
+        self,
+        command_name: str = "base_velocity",
+        min_command: float = 0.15,
+        body_y_start: int = 4,
+        body_y_end: int = 12,
+        near_x_start: int = 1,
+        near_x_end: int = 10,
+        delta_quantile: float = 0.85,
+        min_delta: float = 0.025,
+        full_delta: float = 0.12,
+    ):
+        """Official posture-score bonus focused on rough terrain."""
+        robot = self._get_robot_asset()
+        cmd_speed = torch.linalg.norm(self._tracking_command(command_name)[:, :2], dim=1)
+        roll, pitch = self._quat_to_roll_pitch(robot.data.root_quat_w)
+        pose_deviation = torch.abs(roll) + torch.abs(pitch)
+        pose_deviation = torch.nan_to_num(pose_deviation, nan=0.0, posinf=0.0, neginf=0.0)
+        rough_gate = self._rough_terrain_gate(
+            body_y_start=body_y_start,
+            body_y_end=body_y_end,
+            near_x_start=near_x_start,
+            near_x_end=near_x_end,
+            delta_quantile=delta_quantile,
+            min_delta=min_delta,
+            full_delta=full_delta,
+        )
+        return rough_gate * (cmd_speed > min_command).float() * torch.exp(-5.0 * pose_deviation)
+
+    def _reward_rough_base_height(
+        self,
+        target_height: float = 0.40,
+        body_y_start: int = 4,
+        body_y_end: int = 12,
+        near_x_start: int = 1,
+        near_x_end: int = 10,
+        delta_quantile: float = 0.85,
+        min_delta: float = 0.025,
+        full_delta: float = 0.12,
+    ):
+        """Extra base-height penalty on stairs/slopes to avoid crawling low."""
+        robot = self._get_robot_asset()
+        rough_gate = self._rough_terrain_gate(
+            body_y_start=body_y_start,
+            body_y_end=body_y_end,
+            near_x_start=near_x_start,
+            near_x_end=near_x_end,
+            delta_quantile=delta_quantile,
+            min_delta=min_delta,
+            full_delta=full_delta,
+        )
+        return rough_gate * torch.square(robot.data.root_pos_w[:, 2] - target_height)
 
     def _reward_rough_ang_vel_xy(
         self,
@@ -762,7 +748,10 @@ class RewardProcess(RewardProcessBase):
         full_delta: float = 0.075,
     ):
         """Direct official posture penalty amplified on rough terrain."""
-        roll, pitch = self._root_roll_pitch()
+        robot = self._get_robot_asset()
+        roll, pitch = self._quat_to_roll_pitch(robot.data.root_quat_w)
+        pose_deviation = torch.abs(roll) + torch.abs(pitch)
+        pose_deviation = torch.nan_to_num(pose_deviation, nan=0.0, posinf=0.0, neginf=0.0)
         rough_gate = self._rough_terrain_gate(
             body_y_start=body_y_start,
             body_y_end=body_y_end,
@@ -772,7 +761,7 @@ class RewardProcess(RewardProcessBase):
             min_delta=min_delta,
             full_delta=full_delta,
         )
-        return rough_gate * (torch.abs(roll) + torch.abs(pitch))
+        return rough_gate * pose_deviation
 
     def _reward_rough_energy(
         self,
@@ -797,6 +786,12 @@ class RewardProcess(RewardProcessBase):
         )
         power = torch.sum(torch.abs(robot.data.applied_torque * robot.data.joint_vel), dim=1)
         return rough_gate * power
+
+    def _goal_vector_body(self):
+        local_goal, dist = self._goal_delta_body()
+        denom = torch.clamp(dist, min=1e-6).unsqueeze(1)
+        goal_dir = local_goal / denom
+        return local_goal, dist, goal_dir
 
     def _wall_score_from_sector(
         self,
@@ -888,6 +883,93 @@ class RewardProcess(RewardProcessBase):
             temperature=temperature,
             front_cols=front_cols,
         )
+
+    def _maze_front_wall_turn_features(
+        self,
+        obstacle_threshold: float = -0.72,
+        temperature: float = 0.18,
+        front_cols: int = 6,
+        body_y_start: int = 3,
+        body_y_end: int = 13,
+        side_width: int = 4,
+        wall_start: float = 0.28,
+        wall_full: float = 0.72,
+        maze_goal_dist_gate: float = 14.0,
+        maze_gate_obstacle_threshold: float = -0.80,
+    ):
+        grid = self._height_grid()
+        if grid is None:
+            zeros = torch.zeros(self.env.num_envs, device=self.env.device)
+            return zeros, zeros
+
+        front_cols = max(1, min(int(front_cols), grid.shape[2]))
+        body_y_start = max(0, int(body_y_start))
+        body_y_end = min(int(body_y_end), grid.shape[1])
+        side_width = max(1, min(int(side_width), grid.shape[1] // 2))
+        if body_y_end <= body_y_start:
+            zeros = torch.zeros(self.env.num_envs, device=self.env.device)
+            return zeros, zeros
+
+        wall_prob = torch.sigmoid((obstacle_threshold - grid[:, :, :front_cols]) / max(temperature, 1e-6))
+        center_wall = wall_prob[:, body_y_start:body_y_end, :].mean(dim=(1, 2))
+        left_open = 1.0 - wall_prob[:, :side_width, :].mean(dim=(1, 2))
+        right_open = 1.0 - wall_prob[:, -side_width:, :].mean(dim=(1, 2))
+        open_delta = right_open - left_open
+
+        _, _, goal_dir = self._goal_vector_body()
+        goal_turn = torch.sign(goal_dir[:, 1])
+        visual_turn = torch.sign(open_delta)
+        turn_sign = torch.where(torch.abs(open_delta) > 0.08, visual_turn, goal_turn)
+
+        wall_gate = torch.clamp((center_wall - wall_start) / max(wall_full - wall_start, 1e-6), 0.0, 1.0)
+        maze_gate = self._maze_context_gate(
+            grid,
+            goal_dist_gate=maze_goal_dist_gate,
+            obstacle_threshold=maze_gate_obstacle_threshold,
+            temperature=temperature,
+        )
+        return wall_gate * maze_gate, turn_sign
+
+    def _reward_maze_anticipatory_turn(
+        self,
+        obstacle_threshold: float = -0.72,
+        temperature: float = 0.18,
+        front_cols: int = 6,
+        body_y_start: int = 3,
+        body_y_end: int = 13,
+        side_width: int = 4,
+        wall_start: float = 0.28,
+        wall_full: float = 0.72,
+        target_yaw_rate: float = 0.75,
+        target_forward_speed: float = 0.95,
+        maze_goal_dist_gate: float = 14.0,
+        maze_gate_obstacle_threshold: float = -0.80,
+    ):
+        """Reward fast arcing turns toward a side opening before a maze wall."""
+        robot = self._get_robot_asset()
+        wall_gate, turn_sign = self._maze_front_wall_turn_features(
+            obstacle_threshold=obstacle_threshold,
+            temperature=temperature,
+            front_cols=front_cols,
+            body_y_start=body_y_start,
+            body_y_end=body_y_end,
+            side_width=side_width,
+            wall_start=wall_start,
+            wall_full=wall_full,
+            maze_goal_dist_gate=maze_goal_dist_gate,
+            maze_gate_obstacle_threshold=maze_gate_obstacle_threshold,
+        )
+        yaw_toward_opening = torch.clamp(
+            robot.data.root_ang_vel_b[:, 2] * turn_sign / max(target_yaw_rate, 1e-6),
+            min=0.0,
+            max=1.0,
+        )
+        speed_score = torch.clamp(
+            robot.data.root_lin_vel_b[:, 0] / max(target_forward_speed, 1e-6),
+            min=0.0,
+            max=1.0,
+        )
+        return wall_gate * yaw_toward_opening * speed_score
 
     def _reward_forward_heading_velocity(
         self,
