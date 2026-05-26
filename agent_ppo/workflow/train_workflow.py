@@ -539,26 +539,6 @@ def _aggregate_metrics(generic_metrics):
     return aggregated
 
 
-def _is_episode_metric_key(key):
-    """Limit ep_info aggregation to reward and scorer metrics shown in monitor."""
-    key = str(key)
-    if key.startswith("reward_"):
-        return True
-    scorer_prefixes = (
-        "completed_count",
-        "abnormal_count",
-        "timeout_count",
-        "total_score",
-        "step_score",
-        "forward_score",
-        "pose_score",
-        "energy_score",
-        "step_",
-        "max_segment_reached",
-    )
-    return key.startswith(scorer_prefixes)
-
-
 def _collect_episode_metrics(ep_infos, reward_keys, device):
     """Collect metrics from episode infos.
 
@@ -566,8 +546,6 @@ def _collect_episode_metrics(ep_infos, reward_keys, device):
     generic_metrics = defaultdict(list)
     for ep_info in ep_infos:
         for key in reward_keys:
-            if not _is_episode_metric_key(key):
-                continue
             metric_value = _extract_metric_value(ep_info, key, device)
             generic_metrics[key].append(metric_value)
     return _aggregate_metrics(generic_metrics)
@@ -606,9 +584,7 @@ def report_monitor_data(ep_infos, reward_keys, agent, monitor, episode, storage_
         for key, value in metrics.items():
             if key not in monitor_data:
                 monitor_data[key] = value
-        monitor_data["episode_reward"] = sum(
-            monitor_data.get(key, 0) for key in reward_keys if str(key).startswith("reward_")
-        )
+        monitor_data["episode_reward"] = sum(monitor_data.get(key, 0) for key in reward_keys)
 
     logger = getattr(agent, "logger", None)
     if logger is not None:
@@ -633,7 +609,32 @@ def _process_env_step_result(data, episode, logger):
         logger.error(error_message)
         raise Exception(error_message)
 
-    frame_no, obs, rewards, terminated, truncated, (infos, privileged_obs) = data
+    if not isinstance(data, (tuple, list)):
+        raise TypeError(f"Unexpected env.step return type: {type(data).__name__}")
+
+    if len(data) == 6:
+        frame_no, obs, rewards, terminated, truncated, extra = data
+        if isinstance(extra, (tuple, list)):
+            if len(extra) < 2:
+                raise ValueError(f"Unexpected env.step extra length: {len(extra)}")
+            infos, privileged_obs = extra[0], extra[1]
+        elif isinstance(extra, dict):
+            infos = extra
+            privileged_obs = extra.get("privileged_obs", extra.get("critic_obs", None))
+        else:
+            raise TypeError(f"Unexpected env.step extra type: {type(extra).__name__}")
+    elif len(data) >= 7:
+        frame_no, obs, rewards, terminated, truncated = data[:5]
+        infos_or_extra = data[5]
+        if isinstance(infos_or_extra, (tuple, list)) and len(infos_or_extra) >= 2:
+            infos, privileged_obs = infos_or_extra[0], infos_or_extra[1]
+        else:
+            infos, privileged_obs = infos_or_extra, data[6]
+    else:
+        raise ValueError(f"Unexpected env.step return length: {len(data)}")
+
+    if infos is None:
+        infos = {}
 
     if privileged_obs is not None:
         critic_obs = torch.clone(privileged_obs)
@@ -745,6 +746,7 @@ def _compute_advantages_and_returns(
     logger,
     env=None,
     nav_controller=None,
+    usr_conf=None,
 ):
     """
     Compute advantage function and returns.
@@ -759,6 +761,16 @@ def _compute_advantages_and_returns(
             nav_controller,
             logger,
             update_nav_state=False,
+            update_env_command=False,
+        )
+    if usr_conf is not None and last_obs is not None:
+        last_obs, last_critic_obs, _ = _apply_rl_phase_command(
+            last_obs,
+            last_critic_obs,
+            env,
+            usr_conf,
+            logger,
+            update_state=False,
             update_env_command=False,
         )
 
@@ -1048,6 +1060,214 @@ def _set_env_base_velocity_command(env, command, logger=None):
         return False
 
 
+def _range_midpoint(range_values, default_value: float) -> float:
+    if not isinstance(range_values, (list, tuple)) or len(range_values) != 2:
+        return default_value
+    return 0.5 * (float(range_values[0]) + float(range_values[1]))
+
+
+def _sample_uniform_range(range_values, shape, device, dtype):
+    low = float(range_values[0])
+    high = float(range_values[1])
+    if high < low:
+        low, high = high, low
+    if abs(high - low) <= 1e-8:
+        return torch.full(shape, low, device=device, dtype=dtype)
+    return low + (high - low) * torch.rand(shape, device=device, dtype=dtype)
+
+
+def _goal_distance_from_env(env, device):
+    isaac_env = _get_isaac_env(env)
+    if isaac_env is None or not hasattr(isaac_env, "goal_positions"):
+        return None
+    robot = _get_robot_asset_from_env(isaac_env)
+    if robot is None or not _has_robot_state(robot):
+        return None
+    goal_positions = getattr(isaac_env, "goal_positions", None)
+    if goal_positions is None:
+        return None
+    root_pos_w = robot.data.root_pos_w
+    return torch.linalg.norm(goal_positions[:, :2].to(device=device) - root_pos_w[:, :2], dim=1)
+
+
+def _goal_distance_from_obs(obs, usr_conf):
+    if obs is None or not hasattr(obs, "shape") or obs.shape[-1] < 304:
+        return None
+
+    rl_nav_conf = usr_conf.get("rl_navigation", {})
+    goal_start = int(rl_nav_conf.get("goal_start", 301))
+    if obs.shape[-1] < goal_start + 3:
+        return None
+
+    return torch.clamp(obs[:, goal_start + 2], 0.0, 1.0) * 20.0
+
+
+def _estimate_track_phase(obs, env, usr_conf):
+    """Return 0=slope, 1=stairs, 2=maze from goal distance.
+
+    Training can read the real env distance, which is not capped. Evaluation
+    only has policy obs, where goal distance is clipped to 20m, so it uses a
+    separate fallback gate.
+    """
+    rl_nav_conf = usr_conf.get("rl_navigation", {})
+    goal_dist = _goal_distance_from_env(env, obs.device) if env is not None else None
+    if goal_dist is None:
+        goal_dist = _goal_distance_from_obs(obs, usr_conf)
+        stair_gate = float(rl_nav_conf.get("phase_obs_stair_goal_dist_gate", 18.0))
+    else:
+        stair_gate = float(rl_nav_conf.get("phase_stair_goal_dist_gate", 28.0))
+
+    if goal_dist is None:
+        return None
+
+    goal_dist_gate = float(rl_nav_conf.get("phase_maze_goal_dist_gate", 14.0))
+    phase = torch.zeros(goal_dist.shape[0], dtype=torch.long, device=goal_dist.device)
+    phase = torch.where(goal_dist < stair_gate, torch.ones_like(phase), phase)
+    phase = torch.where(goal_dist < goal_dist_gate, torch.full_like(phase, 2), phase)
+    return phase
+
+
+def _estimate_maze_phase_from_obs(obs, usr_conf):
+    goal_dist = _goal_distance_from_obs(obs, usr_conf)
+    if goal_dist is None:
+        return None
+    goal_dist_gate = float(usr_conf.get("rl_navigation", {}).get("phase_maze_goal_dist_gate", 14.0))
+    return goal_dist < goal_dist_gate
+
+
+def _phase_command_midpoint(phase, usr_conf, dtype):
+    rl_nav_conf = usr_conf.get("rl_navigation", {})
+    pre_range = rl_nav_conf.get("pre_maze_lin_vel_x", [0.80, 1.0])
+    slope_range = rl_nav_conf.get("slope_lin_vel_x", pre_range)
+    stair_range = rl_nav_conf.get("stair_lin_vel_x", pre_range)
+    maze_range = rl_nav_conf.get("maze_lin_vel_x", [0.90, 1.20])
+    slope_vx = _range_midpoint(slope_range, 0.95)
+    stair_vx = _range_midpoint(stair_range, 0.85)
+    maze_vx = _range_midpoint(maze_range, 1.05)
+    command = torch.zeros(phase.shape[0], 3, device=phase.device, dtype=dtype)
+    command[:, 0] = torch.full_like(command[:, 0], slope_vx)
+    command[:, 0] = torch.where(phase == 1, torch.full_like(command[:, 0], stair_vx), command[:, 0])
+    command[:, 0] = torch.where(phase == 2, torch.full_like(command[:, 0], maze_vx), command[:, 0])
+    return command
+
+
+def _get_phase_command_state(env, num_envs, device, dtype):
+    state = getattr(env, "_rl_phase_command_state", None)
+    if (
+        state is None
+        or state["command"].shape[0] != num_envs
+        or state["command"].device != device
+        or state["command"].dtype != dtype
+    ):
+        state = {
+            "command": torch.zeros(num_envs, 3, device=device, dtype=dtype),
+            "timer": torch.zeros(num_envs, dtype=torch.long, device=device),
+            "phase": torch.zeros(num_envs, dtype=torch.long, device=device),
+            "maze_phase": torch.zeros(num_envs, dtype=torch.bool, device=device),
+        }
+        setattr(env, "_rl_phase_command_state", state)
+    elif "phase" not in state:
+        state["phase"] = torch.zeros(num_envs, dtype=torch.long, device=device)
+    return state
+
+
+def _reset_phase_command_state(env, dones):
+    state = getattr(env, "_rl_phase_command_state", None)
+    if state is None or dones is None:
+        return
+    done_mask = dones.bool().view(-1)
+    if done_mask.any() and state["timer"].shape[0] == done_mask.shape[0]:
+        state["timer"][done_mask] = 0
+        state["command"][done_mask] = 0.0
+        if "phase" in state:
+            state["phase"][done_mask] = 0
+        state["maze_phase"][done_mask] = False
+
+
+def _apply_rl_phase_command(
+    obs,
+    critic_obs,
+    env,
+    usr_conf,
+    logger=None,
+    update_state=True,
+    update_env_command=True,
+):
+    """Override the locomotion anchor speed before/after the maze phase.
+
+    This is intentionally separate from the rule-based navigation controller:
+    it changes only the velocity command observation/reward anchor while the
+    PPO policy still controls all joints directly.
+    """
+    rl_nav_conf = usr_conf.get("rl_navigation", {})
+    if not bool(rl_nav_conf.get("phase_command_enabled", False)):
+        return obs, critic_obs, {}
+
+    phase = _estimate_track_phase(obs, env, usr_conf)
+    if phase is None:
+        return obs, critic_obs, {}
+    maze_phase = phase == 2
+
+    state = _get_phase_command_state(env, obs.shape[0], obs.device, obs.dtype)
+    resample_steps = max(int(rl_nav_conf.get("phase_command_resample_steps", 96)), 1)
+    pre_range = rl_nav_conf.get("pre_maze_lin_vel_x", [0.80, 1.0])
+    slope_range = rl_nav_conf.get("slope_lin_vel_x", pre_range)
+    stair_range = rl_nav_conf.get("stair_lin_vel_x", pre_range)
+    maze_range = rl_nav_conf.get("maze_lin_vel_x", [0.90, 1.20])
+
+    command = state["command"]
+    if update_state:
+        timer = torch.clamp(state["timer"] - 1, min=0)
+        phase_changed = phase != state["phase"]
+        needs_sample = (timer <= 0) | phase_changed | (command[:, 0] <= 0.0)
+
+        if needs_sample.any():
+            sampled_slope = _sample_uniform_range(slope_range, (obs.shape[0],), obs.device, obs.dtype)
+            sampled_stair = _sample_uniform_range(stair_range, (obs.shape[0],), obs.device, obs.dtype)
+            sampled_maze = _sample_uniform_range(maze_range, (obs.shape[0],), obs.device, obs.dtype)
+            sampled_vx = sampled_slope
+            sampled_vx = torch.where(phase == 1, sampled_stair, sampled_vx)
+            sampled_vx = torch.where(phase == 2, sampled_maze, sampled_vx)
+            command = command.clone()
+            command[needs_sample, 0] = sampled_vx[needs_sample]
+            command[needs_sample, 1] = 0.0
+            command[needs_sample, 2] = 0.0
+            state["command"] = command
+
+        state["timer"] = torch.where(
+            needs_sample,
+            torch.full_like(timer, resample_steps),
+            timer,
+        )
+        state["phase"] = phase.detach().clone()
+        state["maze_phase"] = maze_phase.detach().clone()
+    else:
+        command = command.clone()
+        phase_changed = phase != state["phase"]
+        invalid = command[:, 0] <= 0.0
+        fallback = _phase_command_midpoint(phase, usr_conf, obs.dtype)
+        command[phase_changed | invalid] = fallback[phase_changed | invalid]
+
+    obs = obs.clone()
+    if obs.shape[-1] >= 9:
+        obs[:, 6:9] = command
+
+    if critic_obs is not None:
+        critic_obs = critic_obs.clone()
+        if critic_obs.shape[-1] >= 12:
+            critic_obs[:, 9:12] = command.to(device=critic_obs.device, dtype=critic_obs.dtype)
+
+    if update_env_command:
+        _set_env_base_velocity_command(env, command, logger)
+
+    return obs, critic_obs, {
+        "rl_phase_command_vx": command[:, 0].detach(),
+        "rl_phase_slope_ratio": (phase == 0).float().detach(),
+        "rl_phase_stair_ratio": (phase == 1).float().detach(),
+        "rl_phase_maze_ratio": maze_phase.float().detach(),
+    }
+
+
 def _apply_navigation_command(
     obs,
     critic_obs,
@@ -1078,7 +1298,7 @@ def _apply_navigation_command(
     return obs, critic_obs, nav_stats
 
 
-def _compute_timeout_bootstrap_values(obs, critic_obs, env, nav_controller, agent, infos, logger=None):
+def _compute_timeout_bootstrap_values(obs, critic_obs, env, nav_controller, agent, infos, logger=None, usr_conf=None):
     """Evaluate V(s_{t+1}) for timeout bootstrapping using rollout-consistent obs."""
     if "time_outs" not in infos:
         return None
@@ -1101,6 +1321,16 @@ def _compute_timeout_bootstrap_values(obs, critic_obs, env, nav_controller, agen
             nav_controller,
             logger,
             update_nav_state=False,
+            update_env_command=False,
+        )
+    if usr_conf is not None:
+        value_obs, value_critic_obs, _ = _apply_rl_phase_command(
+            value_obs,
+            value_critic_obs,
+            env,
+            usr_conf,
+            logger,
+            update_state=False,
             update_env_command=False,
         )
 
@@ -1153,7 +1383,16 @@ def run_episodes_(
             policy_obs, policy_critic_obs, nav_stats = _apply_navigation_command(
                 obs, critic_obs, env, nav_controller, logger
             )
+            policy_obs, policy_critic_obs, phase_stats = _apply_rl_phase_command(
+                policy_obs,
+                policy_critic_obs,
+                env,
+                usr_conf,
+                logger,
+            )
             for key, value in nav_stats.items():
+                nav_metric_values[key].append(value.float().mean())
+            for key, value in phase_stats.items():
                 nav_metric_values[key].append(value.float().mean())
 
             # Predict actions
@@ -1161,16 +1400,30 @@ def run_episodes_(
             predict_data = (policy_obs, policy_critic_obs)
             predict_result = agent.predict(predict_data)
 
-            (
-                actions,
-                values,
-                actions_log_prob,
-                action_mean,
-                action_sigma,
-                detach_obs,
-                detach_critic_obs,
-                hidden_states,
-            ) = predict_result
+            if len(predict_result) == 8:
+                (
+                    actions,
+                    values,
+                    actions_log_prob,
+                    action_mean,
+                    action_sigma,
+                    detach_obs,
+                    detach_critic_obs,
+                    hidden_states,
+                ) = predict_result
+            elif len(predict_result) == 7:
+                (
+                    actions,
+                    values,
+                    actions_log_prob,
+                    action_mean,
+                    action_sigma,
+                    detach_obs,
+                    detach_critic_obs,
+                ) = predict_result
+                hidden_states = None
+            else:
+                raise ValueError(f"Unexpected agent.predict return length: {len(predict_result)}")
             joint_actions = actions
 
             # Clip joint actions for env
@@ -1195,9 +1448,11 @@ def run_episodes_(
                 agent,
                 infos,
                 logger,
+                usr_conf=usr_conf,
             )
             if nav_controller is not None:
                 nav_controller.reset(dones=dones)
+            _reset_phase_command_state(env, dones)
 
             # Update episode statistics (always, regardless of decimation)
             _update_episode_statistics(
@@ -1242,6 +1497,7 @@ def run_episodes_(
             logger,
             env=env,
             nav_controller=nav_controller,
+            usr_conf=usr_conf,
         )
         storage_stats.update(_sample_rollout_tracking_stats(storage, usr_conf, logger))
         storage_stats.update(_aggregate_navigation_stats(nav_metric_values))

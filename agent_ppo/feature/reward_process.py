@@ -463,6 +463,11 @@ class RewardProcess(RewardProcessBase):
         asset = self._get_robot_asset()
         return torch.sum(torch.abs(asset.data.applied_torque * asset.data.joint_vel), dim=1)
 
+    def _reward_roll_pitch_abs(self):
+        """Direct penalty for the official posture score angle error."""
+        roll, pitch = self._root_roll_pitch()
+        return torch.abs(roll) + torch.abs(pitch)
+
     def _reward_correct_base_height(self, target_height: float = 0.38):
         """Penalize deviation of base height from target (squared).
 
@@ -639,11 +644,159 @@ class RewardProcess(RewardProcessBase):
         scan = scanner.data.pos_w[:, 2:3] - scanner.data.ray_hits_w[..., 2]
         return scan.view(self.env.num_envs, 16, 16)
 
+    def _root_roll_pitch(self):
+        robot = self._get_robot_asset()
+        quat = robot.data.root_quat_w
+        w, x, y, z = quat[:, 0], quat[:, 1], quat[:, 2], quat[:, 3]
+        roll = torch.atan2(2.0 * (w * x + y * z), 1.0 - 2.0 * (x * x + y * y))
+        pitch = torch.asin(torch.clamp(2.0 * (w * y - z * x), -1.0, 1.0))
+        return roll, pitch
+
+    def _rough_terrain_gate(
+        self,
+        body_y_start: int = 4,
+        body_y_end: int = 12,
+        near_x_start: int = 1,
+        near_x_end: int = 10,
+        delta_quantile: float = 0.85,
+        min_delta: float = 0.025,
+        full_delta: float = 0.10,
+    ):
+        """Soft gate for slopes/stairs using forward height-scan roughness."""
+        grid = self._height_grid()
+        if grid is None:
+            return torch.zeros(self.env.num_envs, device=self.env.device)
+
+        window = grid[:, body_y_start:body_y_end, near_x_start:near_x_end]
+        if window.shape[1] == 0 or window.shape[2] <= 1:
+            return torch.zeros(self.env.num_envs, device=self.env.device)
+
+        deltas = torch.abs(window[:, :, 1:] - window[:, :, :-1])
+        if deltas.numel() == 0:
+            return torch.zeros(self.env.num_envs, device=self.env.device)
+
+        local_delta = torch.quantile(deltas.flatten(1), delta_quantile, dim=1)
+        denom = max(full_delta - min_delta, 1e-6)
+        return torch.clamp((local_delta - min_delta) / denom, 0.0, 1.0)
+
     def _goal_vector_body(self):
         local_goal, dist = self._goal_delta_body()
         denom = torch.clamp(dist, min=1e-6).unsqueeze(1)
         goal_dir = local_goal / denom
         return local_goal, dist, goal_dir
+
+    def _reward_rough_score_guidance(
+        self,
+        command_name: str = "base_velocity",
+        min_command: float = 0.15,
+        tracking_std: float = 0.38,
+        posture_weight: float = 0.75,
+        body_y_start: int = 4,
+        body_y_end: int = 12,
+        near_x_start: int = 1,
+        near_x_end: int = 10,
+        delta_quantile: float = 0.85,
+        min_delta: float = 0.025,
+        full_delta: float = 0.10,
+    ):
+        """Official-score-shaped posture/energy bonus on rough terrain."""
+        robot = self._get_robot_asset()
+        cmd = self._tracking_command(command_name)
+        cmd_xy = cmd[:, :2]
+        actual_xy = robot.data.root_lin_vel_b[:, :2]
+        cmd_speed = torch.linalg.norm(cmd_xy, dim=1)
+        moving_cmd = cmd_speed > min_command
+
+        vel_error = torch.sum(torch.square(cmd_xy - actual_xy), dim=1)
+        tracking_score = torch.exp(-vel_error / max(tracking_std * tracking_std, 1e-6))
+
+        roll, pitch = self._root_roll_pitch()
+        pose_score = torch.exp(-5.0 * (torch.abs(roll) + torch.abs(pitch)))
+        power = torch.sum(torch.abs(robot.data.applied_torque * robot.data.joint_vel), dim=1)
+        energy_score = torch.exp(-0.01 * power)
+
+        rough_gate = self._rough_terrain_gate(
+            body_y_start=body_y_start,
+            body_y_end=body_y_end,
+            near_x_start=near_x_start,
+            near_x_end=near_x_end,
+            delta_quantile=delta_quantile,
+            min_delta=min_delta,
+            full_delta=full_delta,
+        )
+        posture_weight = min(max(posture_weight, 0.0), 1.0)
+        score_hint = posture_weight * pose_score + (1.0 - posture_weight) * energy_score
+        return rough_gate * moving_cmd.float() * tracking_score * score_hint
+
+    def _reward_rough_ang_vel_xy(
+        self,
+        body_y_start: int = 4,
+        body_y_end: int = 12,
+        near_x_start: int = 1,
+        near_x_end: int = 10,
+        delta_quantile: float = 0.85,
+        min_delta: float = 0.025,
+        full_delta: float = 0.10,
+    ):
+        """Extra pitch/roll angular-velocity penalty only on rough terrain."""
+        robot = self._get_robot_asset()
+        rough_gate = self._rough_terrain_gate(
+            body_y_start=body_y_start,
+            body_y_end=body_y_end,
+            near_x_start=near_x_start,
+            near_x_end=near_x_end,
+            delta_quantile=delta_quantile,
+            min_delta=min_delta,
+            full_delta=full_delta,
+        )
+        return rough_gate * torch.linalg.norm(robot.data.root_ang_vel_b[:, :2], dim=1)
+
+    def _reward_rough_roll_pitch_abs(
+        self,
+        body_y_start: int = 4,
+        body_y_end: int = 12,
+        near_x_start: int = 1,
+        near_x_end: int = 10,
+        delta_quantile: float = 0.85,
+        min_delta: float = 0.015,
+        full_delta: float = 0.075,
+    ):
+        """Direct official posture penalty amplified on rough terrain."""
+        roll, pitch = self._root_roll_pitch()
+        rough_gate = self._rough_terrain_gate(
+            body_y_start=body_y_start,
+            body_y_end=body_y_end,
+            near_x_start=near_x_start,
+            near_x_end=near_x_end,
+            delta_quantile=delta_quantile,
+            min_delta=min_delta,
+            full_delta=full_delta,
+        )
+        return rough_gate * (torch.abs(roll) + torch.abs(pitch))
+
+    def _reward_rough_energy(
+        self,
+        body_y_start: int = 4,
+        body_y_end: int = 12,
+        near_x_start: int = 1,
+        near_x_end: int = 10,
+        delta_quantile: float = 0.85,
+        min_delta: float = 0.015,
+        full_delta: float = 0.075,
+    ):
+        """Extra official energy penalty where stairs/slopes usually hurt score."""
+        robot = self._get_robot_asset()
+        rough_gate = self._rough_terrain_gate(
+            body_y_start=body_y_start,
+            body_y_end=body_y_end,
+            near_x_start=near_x_start,
+            near_x_end=near_x_end,
+            delta_quantile=delta_quantile,
+            min_delta=min_delta,
+            full_delta=full_delta,
+        )
+        power = torch.sum(torch.abs(robot.data.applied_torque * robot.data.joint_vel), dim=1)
+        return rough_gate * power
 
     def _wall_score_from_sector(
         self,

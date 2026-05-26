@@ -68,9 +68,51 @@ class Agent(BaseAgent):
         # command ranges may be unrelated to this training objective, so keep the
         # policy command observation aligned with the forward-walking anchor.
         self.eval_command_override = None
+        self.eval_phase_command_enabled = False
+        self.eval_slope_command = None
+        self.eval_stair_command = None
+        self.eval_pre_maze_command = None
+        self.eval_maze_command = None
+        self.eval_phase_maze_goal_dist_gate = 14.0
+        self.eval_phase_obs_stair_goal_dist_gate = 18.0
         if is_eval and stage.task_type == "track":
             rl_nav_conf = train_stage_conf.get("rl_navigation", {}).copy()
             rl_nav_conf.update(usr_conf.get("rl_navigation", {}))
+            self.eval_phase_command_enabled = bool(rl_nav_conf.get("phase_command_enabled", False))
+            self.eval_phase_maze_goal_dist_gate = float(
+                rl_nav_conf.get("phase_maze_goal_dist_gate", 14.0)
+            )
+            self.eval_phase_obs_stair_goal_dist_gate = float(
+                rl_nav_conf.get("phase_obs_stair_goal_dist_gate", 18.0)
+            )
+            pre_range = rl_nav_conf.get("pre_maze_lin_vel_x", [0.80, 1.0])
+            slope_range = rl_nav_conf.get("slope_lin_vel_x", pre_range)
+            stair_range = rl_nav_conf.get("stair_lin_vel_x", pre_range)
+            maze_range = rl_nav_conf.get("maze_lin_vel_x", [0.90, 1.20])
+            if len(pre_range) == 2:
+                self.eval_pre_maze_command = torch.tensor(
+                    [0.5 * (float(pre_range[0]) + float(pre_range[1])), 0.0, 0.0],
+                    device=self.device,
+                    dtype=torch.float32,
+                )
+            if len(slope_range) == 2:
+                self.eval_slope_command = torch.tensor(
+                    [0.5 * (float(slope_range[0]) + float(slope_range[1])), 0.0, 0.0],
+                    device=self.device,
+                    dtype=torch.float32,
+                )
+            if len(stair_range) == 2:
+                self.eval_stair_command = torch.tensor(
+                    [0.5 * (float(stair_range[0]) + float(stair_range[1])), 0.0, 0.0],
+                    device=self.device,
+                    dtype=torch.float32,
+                )
+            if len(maze_range) == 2:
+                self.eval_maze_command = torch.tensor(
+                    [0.5 * (float(maze_range[0]) + float(maze_range[1])), 0.0, 0.0],
+                    device=self.device,
+                    dtype=torch.float32,
+                )
             if bool(rl_nav_conf.get("eval_command_override", True)):
                 cmd = rl_nav_conf.get("eval_command", [0.55, 0.0, 0.0])
                 if len(cmd) == 3:
@@ -115,6 +157,24 @@ class Agent(BaseAgent):
     def _apply_eval_command_to_obs(self, obs):
         if obs is None or obs.shape[-1] < 9:
             return obs
+        if (
+            self.eval_phase_command_enabled
+            and self.eval_slope_command is not None
+            and self.eval_stair_command is not None
+            and self.eval_maze_command is not None
+            and obs.shape[-1] >= 304
+        ):
+            nav_obs = obs.clone()
+            goal_dist = torch.clamp(nav_obs[:, 303], 0.0, 1.0) * 20.0
+            maze_phase = goal_dist < self.eval_phase_maze_goal_dist_gate
+            stair_phase = (goal_dist < self.eval_phase_obs_stair_goal_dist_gate) & ~maze_phase
+            command = self.eval_slope_command.to(device=obs.device, dtype=obs.dtype).expand(obs.shape[0], -1)
+            stair_command = self.eval_stair_command.to(device=obs.device, dtype=obs.dtype).expand(obs.shape[0], -1)
+            maze_command = self.eval_maze_command.to(device=obs.device, dtype=obs.dtype).expand(obs.shape[0], -1)
+            command = torch.where(stair_phase.unsqueeze(1), stair_command, command)
+            command = torch.where(maze_phase.unsqueeze(1), maze_command, command)
+            nav_obs[:, 6:9] = command
+            return nav_obs
         if self.eval_command_override is None:
             return obs
         nav_obs = obs.clone()
@@ -156,11 +216,6 @@ class Agent(BaseAgent):
             desired_kl=getattr(stage, "desired_kl", 0.01),
             num_mini_batches=stage.num_mini_batches,
             num_learning_epochs=stage.num_learning_epochs,
-            schedule=getattr(stage, "schedule", "adaptive"),
-            lr_warmup_steps=getattr(stage, "lr_warmup_steps", 0),
-            adaptive_lr_min=getattr(stage, "adaptive_lr_min", 1e-5),
-            adaptive_lr_max=getattr(stage, "adaptive_lr_max", 1e-2),
-            adaptive_lr_step=getattr(stage, "adaptive_lr_step", 1.5),
         )
 
     def exploit(self, list_obs_data):
