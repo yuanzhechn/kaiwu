@@ -1,0 +1,439 @@
+# =============================================================================
+# Standard Locomotion sigma Conservative Stair Fine-tune
+# Keep slope replay to preserve existing slope ability; focus gradients on stairs.
+# =============================================================================
+
+# === Basic Configuration ===
+# === ===
+[env]
+# Number of parallel environments, valid range: [1, 4096].
+# [1, 4096]
+num_envs = 4096
+
+# Max episode duration (seconds).
+# episode
+episode_length_s = 25
+
+[env_conf]
+# Random seed.
+seed = 0
+
+
+# === Terrain Configuration ===
+# === ===
+[terrain]
+# Terrain mode, valid values: "standard" | "track".
+# "standard" | "track"
+mode = "standard"
+
+# In standard mode, num_rows = number of difficulty tiers (curriculum levels along X),
+# valid range [1, 10], recommended 10.
+# standard num_rows **** X [1, 10] 10
+# Stair-specialization phase: keep 10 curriculum tiers but narrow the difficulty
+# band so the policy repeatedly sees learnable stair heights.
+# 10
+num_rows = 10
+
+# In standard mode, num_cols = parallel plots within the same difficulty tier along Y,
+# valid range [1, 40], recommended 20.
+# Note: in standard mode num_cols is NOT a difficulty tier, just parallel plots for env distribution.
+# standard num_cols **** Y [1, 40] 20
+# standard num_cols env
+num_cols = 20
+
+# Difficulty range [min, max], valid range: [0.0, 1.0].
+# [min, max][0.0, 1.0]
+# Temporarily narrow the standard-mode difficulty band for stair acquisition.
+# standard
+difficulty_range = [0.0, 0.85]
+
+# Whether to enable terrain curriculum (promote/demote difficulty by performance).
+# /
+# Curriculum stays enabled across the narrowed stair-specialization band.
+# terrain.curriculum also controls the built-in velocity range expansion; the
+# Python-side agent_ppo.workflow.train_workflow.VelocityStageCurriculum independently
+# manages command sampling ranges,
+# so enabling terrain.curriculum here only affects terrain difficulty, not commands.
+# (Built-in velocity expansion is bounded by commands.limit, already correct.)
+# [0,0.6] 10
+# Python VelocityCurriculum [velocity_curriculum]
+curriculum = true
+
+# Max init difficulty tier for robot placement, valid range: [0, 9].
+# [0, 9]
+# Start from the first two easy levels; the previous run already learned stable
+# basic walking, so level 1 gives more stair exposure without jumping too far.
+# level 1
+max_init_terrain_level = 3
+
+
+# Sub-terrain proportions (all proportions must sum to 1.0).
+# Allowed sub-terrains: pyramid_slope | pyramid_slope_inv | pyramid_stairs | pyramid_stairs_inv | maze
+# NOTE: There is NO "flat" terrain type. To simulate flat ground, use pyramid_slope/inv at difficulty=0.
+# proportion = 1.0
+# pyramid_slope | pyramid_slope_inv | pyramid_stairs | pyramid_stairs_inv | maze
+# "" = pyramid_slope + max_init_terrain_level=000
+# Stair-specialization mix: keep enough slopes to preserve the learned gait, but
+# make stairs/stairs_inv the majority so step-up and step-down failures dominate
+# the gradient.
+# /
+[terrain.standard.pyramid_slope]
+proportion = 0.15
+
+[terrain.standard.pyramid_slope_inv]
+proportion = 0.15
+
+[terrain.standard.pyramid_stairs]
+proportion = 0.30
+
+[terrain.standard.pyramid_stairs_inv]
+proportion = 0.40
+
+[terrain.standard.maze]
+proportion = 0.0
+
+
+# === Domain Randomization ===
+# === ===
+[domain_rand]
+# Master switch for domain randomization.
+enable_domain_rand = true
+
+# Whether to randomize ground friction.
+randomize_friction = true
+
+# Friction range [min, max], must be >= 0.
+# [min, max] >= 0
+friction_range = [0.5, 1.3]
+
+# Whether to periodically push the robot.
+# Disabled for phase-1: remove disturbance while robot learns basic gait.
+# Enable after step_score > 10.
+# 1step_score > 10
+push_robots = false
+
+# Push interval (seconds), must be > 0.
+# > 0
+push_interval_s = 15
+
+# Max push velocity in XY plane (m/s), must be >= 0.
+# XY (m/s) >= 0
+max_push_vel_xy = 0.5
+
+
+# === Observation Noise ===
+# === ===
+[noise]
+# Whether to add noise to observations.
+add_noise = true
+
+
+# === Initial State ===
+# === ===
+[init_state]
+# Robot initial position [x, y, z] (m); z valid range [0.30, 0.60]m, recommended 0.35m.
+# [x, y, z] (m)z [0.30, 0.60]m 0.35m
+pos = [0.0, 0.0, 0.35]
+
+
+# === Velocity Commands ===
+# === ===
+[commands]
+# Velocity command resampling interval [min, max] (seconds).
+# [min, max]
+resampling_time = [6.0, 10.0]
+
+[commands.limit]
+# Velocity command **hard limits** (curriculum may expand sampling range up to here).
+# ****curriculum
+lin_vel_x = [-2.0, 2.0]
+lin_vel_y = [-1.5, 1.5]
+ang_vel_z = [-1.5, 1.5]
+
+[commands.ranges]
+# Velocity command **initial sampling ranges** (expand towards limit when curriculum is enabled).
+# ****curriculum limit
+
+# Lower bound reverted 0.30.0: requiring min 0.3 m/s made task harder before gait learned.
+# Allow zero command so robot can bootstrap on easy terrain.
+# Curriculum will naturally expand range once robot walks reliably.
+# 0.0 0.3m/s
+lin_vel_x = [0.0, 0.45]
+lin_vel_y = [-0.2, 0.2]
+ang_vel_yaw = [-0.8, 0.8]
+
+
+# =====================================================================
+# Reward Configuration
+# Each reward term must have a numeric `weight`; parameterized rewards use [rewards.<name>.params].
+# weight [rewards.<name>.params]
+# =====================================================================
+
+# --- Positive: velocity tracking ---
+# --- ---
+[rewards.track_lin_vel_xy]
+# Slightly reduced 3.02.5: still dominates penalty terms, but avoids over-weighting
+# pure speed at the expense of gait quality on flat terrain.
+# 3.02.5
+weight = 2.2
+[rewards.track_lin_vel_xy.params]
+# Std of Gaussian kernel, controls how sharp the error reward decay is.
+std = 0.25
+# Velocity command name.
+command_name = "base_velocity"
+
+[rewards.track_ang_vel_z]
+# Increased 0.51.5
+weight = 1.5
+[rewards.track_ang_vel_z.params]
+std = 0.25
+command_name = "base_velocity"
+
+# --- Negative: base stability ---
+# --- ---
+[rewards.lin_vel_z]
+# Penalty on vertical linear velocity.
+# Z
+# Phase-0 reduction: flat terrain = minimal vertical oscillation; free up gradient budget.
+# Phase-0
+weight = -0.5
+
+[rewards.ang_vel_xy]
+# Penalty on pitch/roll angular velocity.
+# X/Y pitch/roll
+# For stairs, some pitch/roll is necessary during step-up. Keep the penalty,
+# but loosen it from flat-ground shaping strength to avoid over-constraining body motion.
+# pitch/roll
+weight = -0.30
+
+# --- Negative: joint smoothness ---
+# --- ---
+[rewards.joint_acc]
+# Joint acceleration penalty.
+# Phase-0: use reference end value -7.5e-7 (flat terrain = simpler dynamics, can afford tighter)
+# Phase-0
+weight = -7.5e-7
+
+[rewards.joint_torques]
+# Joint torque penalty.
+weight = -1e-4
+
+[rewards.dof_pos_limits]
+# Penalty when joints approach position limits.
+# Phase-0 reduction: flat terrain = much fewer limit violations; lower weight.
+# Phase-0
+weight = -0.3
+
+# --- Negative: action smoothness ---
+# --- ---
+[rewards.action_rate]
+# Delta between consecutive actions (1st order).
+# Stairs require more decisive swing-leg action than flat walking.
+# Keep smoothing, but reduce the 1st-order action penalty slightly.
+weight = -0.015
+
+# --- Negative: undesired contacts ---
+# --- ---
+[rewards.undesired_contacts]
+# Phase-0 reduction: flat terrain = fewer unexpected body contacts.
+# Phase-0
+weight = -0.3
+[rewards.undesired_contacts.params]
+# Max allowed contacts before penalty kicks in.
+threshold = 1
+
+# --- Extra: anti-tipping ---
+# --- ---
+[rewards.flat_orientation]
+# Penalty on deviation from flat base orientation.
+# Flat-ground shaping used a very strong upright-body prior. For stairs this becomes
+# counter-productive because the robot must pitch its body while climbing.
+weight = -1.0
+
+[rewards.reach_goal]
+# Reach-goal reward example (active only when env.goal_positions is maintained, i.e. track terrain).
+# track env.goal_positions
+weight = 10.0
+[rewards.reach_goal.params]
+threshold = 0.6
+
+# TODO: you can add non-IsaacLab locomotion rewards such as energy /
+# correct_base_height / feet_stumble as needed.
+# After implementing the corresponding _reward_<name> method in
+# agent_ppo/feature/reward_process.py, you can activate it here.
+# TODO energy / correct_base_height / feet_stumble IsaacLab
+# agent_ppo/feature/reward_process.py _reward_<name>
+
+[rewards.action_smoothness]
+# 2nd-order action smoothness penalty.
+# Keep a mild 2nd-order smoothness term, but avoid suppressing stair step-up swing.
+weight = -0.0075
+
+[rewards.energy]
+# Energy penalty: torque joint velocity.
+# energy
+weight = -2e-5
+
+[rewards.correct_base_height]
+# Penalize deviation of base height from target.
+# posture
+# On stairs the base height must vary while stepping up/down, so the flat-ground
+# penalty is too strict and discourages climbing.
+# /
+weight = -0.45
+[rewards.correct_base_height.params]
+# Go2 nominal standing height (m).
+# Go2 (m)
+target_height = 0.38
+
+# [rewards.hip_to_default] REMOVED covered by joint_position_penalty.
+# hip joints are indices [0,3,6,9] in the 12-DOF joint vector and are already
+# included in joint_position_penalty's full L2 norm over all 12 joints.
+# Keeping both would double-penalize hip joints while under-constraining knee/ankle,
+# skewing the gradient toward hip-only posture at the cost of full-chain naturalness.
+# If per-joint weighting is needed in future, implement a weighted L2 in reward_process.py.
+# [rewards.hip_to_default] joint_position_penalty
+# ( 0,3,6,9) joint_position_penalty L2
+# /
+
+# reward_process.py
+[rewards.joint_position_penalty]
+# Keep joint-angle regularization, but reduce it for stairs because knees/hips need
+# larger deviation from nominal pose during ascent.
+# /
+weight = -0.18
+[rewards.joint_position_penalty.params]
+stand_still_scale = 2.0
+cmd_threshold = 0.10
+ang_cmd_threshold = 0.20
+
+[rewards.stand_still_motion]
+# Penalize body bobbing, pitch/roll, and repeated leg lifting when the
+# command is near zero. This specifically targets the " + "
+# failure mode that global gait rewards cannot reliably suppress.
+# pitch/roll
+weight = -0.8
+[rewards.stand_still_motion.params]
+command_name = "base_velocity"
+lin_cmd_threshold = 0.15
+ang_cmd_threshold = 0.20
+vertical_vel_scale = 0.5
+ang_vel_scale = 0.5
+joint_vel_scale = 0.1
+
+[rewards.feet_air_time]
+# Adjusted: weight 1.00.5, threshold 0.250.18.
+# Problem: at slow speeds (00.5 m/s) natural air time is <0.25s, so the
+# reward was consistently NEGATIVE (0.25/step), acting as a net penalty.
+# This also created an exploit: one leg stays airborne indefinitely to avoid
+# the "air_time < threshold on landing" penalty causing the RR leg circling.
+# Lower threshold so slow-speed steps earn positive reward.
+# Lower weight to reduce exploit incentive; air_time_variance_penalty handles symmetry.
+# 0.25s
+# exploit
+# Stair ascent needs longer swing and more decisive foot lift than flat walking.
+# Increase the positive signal slightly so policy is less afraid to lift the leg.
+weight = 1.15
+[rewards.feet_air_time.params]
+command_name = "base_velocity"
+threshold = 0.18
+
+[rewards.feet_slide]
+# Penalize foot sliding (velocity when foot is in contact).
+weight = -0.1
+
+[rewards.feet_stumble]
+# Penalize feet hitting stair edges / walls (horizontal force >> vertical).
+# >>
+# Keep this penalty, but lower it slightly during stair adaptation so exploratory
+# toe contact with the step edge is not over-punished before the policy learns lift.
+weight = -0.035
+
+[rewards.termination]
+# Phase-0 increase: -1.0-3.0. On flat terrain the robot SHOULD NOT fall.
+# Falls are rare now, so each one is a genuine failure; penalize strongly.
+weight = -3.0
+
+# Round-4
+# Round-4 addition: gait quality constraints
+
+[rewards.dof_vel]
+# NEW Round-4: Penalize large joint velocities (sum of squared joint velocities).
+# ""
+# Stairs require faster leg swing than flat walking, so loosen this penalty.
+weight = -3e-4
+
+[rewards.base_lateral_vel]
+# NEW Round-4: Penalize *untracked* lateral velocity error (actual_vy - cmd_vy).
+# - /
+# lin_vel_y
+weight = -0.5
+
+[rewards.air_time_variance_penalty]
+# Increased -0.3-0.8: primary fix for RR-leg circling (asymmetric air time).
+# With feet_air_time weight reduced, variance penalty must be the main enforcer
+# of 4-leg symmetry. -0.8 is strong enough to prevent any single leg staying
+# airborne while others contact directly blocks the circling exploit.
+# -0.3-0.8
+# feet_air_time
+# -0.8exploit
+weight = -0.6
+
+[rewards.pivot_turning]
+# NEW Round-4: Penalize pivoting on spot (low linear vel + high yaw vel with feet on ground).
+# +
+# lift & place track_ang_vel_z
+weight = -0.2
+[rewards.pivot_turning.params]
+lin_vel_threshold = 0.2
+ang_vel_threshold = 0.5
+
+
+[rewards.feet_clearance]
+# Swing-foot clearance reward for stairs: encourages lifting feet over step edges.
+# Small weight, only enabled in stair_conservative fine-tune.
+weight = 0.35
+[rewards.feet_clearance.params]
+command_name = "base_velocity"
+target_height = 0.11
+std = 0.06
+
+
+# =============================================================================
+# Velocity Curriculum Configuration
+# Managed by agent_ppo.workflow.train_workflow.VelocityStageCurriculum, completely independent
+# of terrain.curriculum. Expands command sampling ranges stage by stage
+# based on mean reward_track_lin_vel_xy performance.
+# train_workflow.py VelocityCurriculum
+# reward_track_lin_vel_xy
+# =============================================================================
+[velocity_curriculum]
+# Thresholds now use tracking ratio in [0,1] instead of absolute weighted reward.
+# This prevents curriculum behavior from drifting when reward weight changes.
+# tracking [0,1] reward weight
+# 0.62 means current tracking reward reaches 62% of its theoretical maximum.
+promote_threshold = 0.68
+promote_count = 3
+
+# Demote when normalized tracking falls below 30% for consecutive checks.
+# tracking 30%
+demote_threshold = 0.45
+demote_count = 2
+
+# Velocity stages: 4 progressive levels.
+# Stage 0 must match commands.ranges above (applied at startup, no env.reset needed).
+# 4 Stage 0 commands.ranges
+[[velocity_curriculum.stages]]
+lin_vel_x   = [0.0,  0.45]
+lin_vel_y   = [-0.2,  0.2]
+ang_vel_yaw = [-0.8,  0.8]
+
+[[velocity_curriculum.stages]]
+lin_vel_x   = [0.0,  0.65]
+lin_vel_y   = [-0.25, 0.25]
+ang_vel_yaw = [-1.0,  1.0]
+
+[[velocity_curriculum.stages]]
+lin_vel_x   = [0.0,  0.9]
+lin_vel_y   = [-0.3,  0.3]
+ang_vel_yaw = [-1.2,  1.2]
