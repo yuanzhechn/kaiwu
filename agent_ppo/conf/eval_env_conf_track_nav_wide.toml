@@ -37,4 +37,4 @@ ang_vel_yaw = [-1.5, 1.5]
 
 [rl_navigation]
 eval_command_override = true
-eval_command = [0.70, 0.0, 0.0]
+eval_command = [0.68, 0.0, 0.0]
