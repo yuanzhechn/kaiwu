@@ -1067,8 +1067,8 @@ def _reshape_height_scan_from_obs(obs, usr_conf):
     return obs[:, scan_start:scan_start + scan_size].view(obs.shape[0], side, side)
 
 
-def _infer_pre_maze_terrain_type_from_obs(obs, usr_conf):
-    """Classify non-maze terrain into flat, slope, stairs, or steep stairs."""
+def _compute_pre_maze_terrain_features_from_obs(obs, usr_conf):
+    """Compute height-scan terrain features used by phase classification."""
     grid = _reshape_height_scan_from_obs(obs, usr_conf)
     if grid is None:
         return None
@@ -1133,7 +1133,28 @@ def _infer_pre_maze_terrain_type_from_obs(obs, usr_conf):
     terrain_id = torch.where(slope_like, torch.ones_like(terrain_id), terrain_id)
     terrain_id = torch.where(stair_like, torch.full_like(terrain_id, 2), terrain_id)
     terrain_id = torch.where(steep_stair_like, torch.full_like(terrain_id, 3), terrain_id)
-    return terrain_id
+    return {
+        "terrain_id": terrain_id,
+        "step_strength": step_strength,
+        "second_diff": second_diff,
+        "flat_ratio": flat_ratio,
+        "riser_ratio": riser_ratio,
+        "lateral_std": lateral_std,
+        "sign_consistency": sign_consistency,
+        "terrain_like": terrain_like.float(),
+        "slope_like": slope_like.float(),
+        "stair_like": stair_like.float(),
+        "steep_stair_like": steep_stair_like.float(),
+        "not_wall": not_wall.float(),
+    }
+
+
+def _infer_pre_maze_terrain_type_from_obs(obs, usr_conf):
+    """Classify non-maze terrain into flat, slope, stairs, or steep stairs."""
+    features = _compute_pre_maze_terrain_features_from_obs(obs, usr_conf)
+    if features is None:
+        return None
+    return features["terrain_id"]
 
 
 def _safe_row_slice(row_range, default_start, default_end, max_rows):
@@ -1193,6 +1214,71 @@ def _infer_steep_stair_edge_direction_from_obs(obs, usr_conf, terrain_id=None):
     return torch.where(active, preferred, torch.zeros_like(preferred))
 
 
+def _infer_wall_route_direction_from_obs(obs, usr_conf, terrain_id=None):
+    """Return the persistent body-y wall side for slope approach and stair hugging."""
+    rl_nav_conf = usr_conf.get("rl_navigation", {})
+    wall_route_enabled = (
+        bool(rl_nav_conf.get("slope_wall_approach_enabled", False))
+        or bool(rl_nav_conf.get("stairs_wall_hug_enabled", False))
+        or bool(rl_nav_conf.get("steep_stairs_edge_enabled", False))
+    )
+    if not wall_route_enabled:
+        return None
+
+    side = str(
+        rl_nav_conf.get("wall_route_side", rl_nav_conf.get("steep_stairs_edge_side", "right"))
+    ).lower()
+    if side == "left":
+        return torch.ones(obs.shape[0], device=obs.device, dtype=obs.dtype)
+    if side == "right":
+        return -torch.ones(obs.shape[0], device=obs.device, dtype=obs.dtype)
+
+    inferred = _infer_steep_stair_edge_direction_from_obs(obs, usr_conf, terrain_id)
+    if inferred is None:
+        return -torch.ones(obs.shape[0], device=obs.device, dtype=obs.dtype)
+    fallback = -torch.ones_like(inferred)
+    return torch.where(inferred.abs() > 0.0, inferred.sign(), fallback)
+
+
+def _build_wall_route_lateral_command(obs, maze_phase, usr_conf, terrain_id, dtype):
+    """Build a phase-aware lateral command: approach wall on slopes, hold it on stairs."""
+    if obs is None or maze_phase is None or terrain_id is None:
+        return None
+
+    rl_nav_conf = usr_conf.get("rl_navigation", {})
+    wall_dir = _infer_wall_route_direction_from_obs(obs, usr_conf, terrain_id)
+    if wall_dir is None:
+        return None
+
+    command_vy = torch.zeros(terrain_id.shape[0], device=terrain_id.device, dtype=dtype)
+    wall_dir = wall_dir.to(device=command_vy.device, dtype=command_vy.dtype)
+
+    slope_active = (
+        bool(rl_nav_conf.get("slope_wall_approach_enabled", False))
+        and terrain_id is not None
+    )
+    if slope_active:
+        slope_mask = (~maze_phase) & (terrain_id == 1)
+        slope_vy = float(rl_nav_conf.get("slope_wall_approach_vy", 0.055))
+        command_vy = torch.where(slope_mask, slope_vy * wall_dir, command_vy)
+
+    stairs_active = (
+        bool(rl_nav_conf.get("stairs_wall_hug_enabled", False))
+        and terrain_id is not None
+    )
+    if stairs_active:
+        stairs_mask = (~maze_phase) & (terrain_id == 2)
+        stairs_vy = float(rl_nav_conf.get("stairs_wall_hug_vy", 0.085))
+        command_vy = torch.where(stairs_mask, stairs_vy * wall_dir, command_vy)
+
+    if bool(rl_nav_conf.get("steep_stairs_edge_enabled", False)):
+        steep_mask = (~maze_phase) & (terrain_id == 3)
+        steep_vy = float(rl_nav_conf.get("steep_stairs_edge_vy", 0.105))
+        command_vy = torch.where(steep_mask, steep_vy * wall_dir, command_vy)
+
+    return torch.clamp(command_vy, -0.3, 0.3)
+
+
 def _build_phase_command_fallback(obs, maze_phase, usr_conf, dtype):
     rl_nav_conf = usr_conf.get("rl_navigation", {})
     pre_range = rl_nav_conf.get("pre_maze_lin_vel_x", [0.75, 1.0])
@@ -1208,34 +1294,30 @@ def _build_phase_command_fallback(obs, maze_phase, usr_conf, dtype):
     maze_vx = _compute_uniform_range_midpoint(maze_range, 0.55)
     command = torch.zeros(maze_phase.shape[0], 3, device=maze_phase.device, dtype=dtype)
     pre_command = torch.full_like(command[:, 0], pre_vx)
-    steep_edge_dir = None
-    if terrain_phase_speed_enabled and obs is not None:
+    terrain_id = None
+    if obs is not None:
         terrain_id = _infer_pre_maze_terrain_type_from_obs(obs, usr_conf)
         if terrain_id is not None:
-            pre_command = torch.where(
-                terrain_id == 1,
-                torch.full_like(pre_command, slope_vx),
-                pre_command,
-            )
-            pre_command = torch.where(
-                terrain_id == 2,
-                torch.full_like(pre_command, stairs_vx),
-                pre_command,
-            )
-            pre_command = torch.where(
-                terrain_id == 3,
-                torch.full_like(pre_command, steep_stairs_vx),
-                pre_command,
-            )
-            steep_edge_dir = _infer_steep_stair_edge_direction_from_obs(obs, usr_conf, terrain_id)
+            if terrain_phase_speed_enabled:
+                pre_command = torch.where(
+                    terrain_id == 1,
+                    torch.full_like(pre_command, slope_vx),
+                    pre_command,
+                )
+                pre_command = torch.where(
+                    terrain_id == 2,
+                    torch.full_like(pre_command, stairs_vx),
+                    pre_command,
+                )
+                pre_command = torch.where(
+                    terrain_id == 3,
+                    torch.full_like(pre_command, steep_stairs_vx),
+                    pre_command,
+                )
     command[:, 0] = torch.where(maze_phase, torch.full_like(command[:, 0], maze_vx), pre_command)
-    if steep_edge_dir is not None:
-        edge_vy = float(rl_nav_conf.get("steep_stairs_edge_vy", 0.045))
-        command[:, 1] = torch.where(
-            maze_phase,
-            torch.zeros_like(command[:, 1]),
-            torch.clamp(edge_vy * steep_edge_dir.to(command.dtype), -0.3, 0.3),
-        )
+    wall_vy = _build_wall_route_lateral_command(obs, maze_phase, usr_conf, terrain_id, command.dtype)
+    if wall_vy is not None:
+        command[:, 1] = wall_vy
     return command
 
 
@@ -1301,10 +1383,11 @@ def _apply_phase_conditioned_command(
     steep_stairs_range = rl_nav_conf.get("steep_stairs_lin_vel_x", stairs_range)
     maze_range = rl_nav_conf.get("maze_lin_vel_x", [0.45, 0.65])
     terrain_phase_speed_enabled = bool(rl_nav_conf.get("terrain_phase_speed_enabled", False))
-    terrain_id = _infer_pre_maze_terrain_type_from_obs(obs, usr_conf)
+    terrain_features = _compute_pre_maze_terrain_features_from_obs(obs, usr_conf)
+    terrain_id = terrain_features["terrain_id"] if terrain_features is not None else None
     if terrain_id is None:
         terrain_id = torch.zeros(obs.shape[0], dtype=torch.long, device=obs.device)
-    steep_edge_dir = _infer_steep_stair_edge_direction_from_obs(obs, usr_conf, terrain_id)
+    wall_vy = _build_wall_route_lateral_command(obs, maze_phase, usr_conf, terrain_id, obs.dtype)
 
     command = state["command"]
     if update_state:
@@ -1333,15 +1416,9 @@ def _apply_phase_conditioned_command(
             command[needs_sample, 2] = 0.0
             state["command"] = command
 
-        if steep_edge_dir is not None:
-            active_steep = (~maze_phase) & (terrain_id == 3)
-            edge_vy = float(rl_nav_conf.get("steep_stairs_edge_vy", 0.045))
+        if wall_vy is not None:
             command = command.clone()
-            command[:, 1] = torch.where(
-                active_steep,
-                torch.clamp(edge_vy * steep_edge_dir.to(command.dtype), -0.3, 0.3),
-                torch.zeros_like(command[:, 1]),
-            )
+            command[:, 1] = wall_vy.to(command.dtype)
             command[:, 2] = 0.0
             state["command"] = command
 
@@ -1371,14 +1448,30 @@ def _apply_phase_conditioned_command(
     if update_env_command:
         _override_env_base_velocity_command(env, command, logger)
 
-    return obs, critic_obs, {
+    stats = {
         "rl_phase_command_vx": command[:, 0].detach(),
         "rl_phase_maze_ratio": maze_phase.float().detach(),
+        "rl_phase_unknown_ratio": ((terrain_id == 0) & (~maze_phase)).float().detach(),
         "rl_phase_slope_ratio": (terrain_id == 1).float().detach(),
         "rl_phase_stairs_ratio": ((terrain_id == 2) | (terrain_id == 3)).float().detach(),
         "rl_phase_steep_stairs_ratio": (terrain_id == 3).float().detach(),
         "rl_phase_edge_cmd_vy": command[:, 1].detach(),
+        "rl_phase_wall_cmd_vy": command[:, 1].detach(),
     }
+    if terrain_features is not None:
+        stats.update(
+            {
+                "rl_terrain_step_strength": terrain_features["step_strength"].detach(),
+                "rl_terrain_second_diff": terrain_features["second_diff"].detach(),
+                "rl_terrain_flat_ratio": terrain_features["flat_ratio"].detach(),
+                "rl_terrain_riser_ratio": terrain_features["riser_ratio"].detach(),
+                "rl_terrain_lateral_std": terrain_features["lateral_std"].detach(),
+                "rl_terrain_sign_consistency": terrain_features["sign_consistency"].detach(),
+                "rl_terrain_like_ratio": terrain_features["terrain_like"].detach(),
+                "rl_terrain_not_wall_ratio": terrain_features["not_wall"].detach(),
+            }
+        )
+    return obs, critic_obs, stats
 
 
 def _apply_navigation_controller_command(

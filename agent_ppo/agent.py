@@ -219,6 +219,73 @@ def _infer_steep_stair_edge_direction(observation_tensor, rl_navigation_conf, te
     return torch.where(terrain_id == 3, preferred, torch.zeros_like(preferred))
 
 
+def _infer_wall_route_direction(observation_tensor, rl_navigation_conf, terrain_id=None):
+    """Return the persistent body-y wall side for evaluation command injection."""
+    wall_route_enabled = (
+        bool(rl_navigation_conf.get("slope_wall_approach_enabled", False))
+        or bool(rl_navigation_conf.get("stairs_wall_hug_enabled", False))
+        or bool(rl_navigation_conf.get("steep_stairs_edge_enabled", False))
+    )
+    if not wall_route_enabled:
+        return None
+
+    side = str(
+        rl_navigation_conf.get("wall_route_side", rl_navigation_conf.get("steep_stairs_edge_side", "right"))
+    ).lower()
+    if side == "left":
+        return torch.ones(
+            observation_tensor.shape[0],
+            device=observation_tensor.device,
+            dtype=observation_tensor.dtype,
+        )
+    if side == "right":
+        return -torch.ones(
+            observation_tensor.shape[0],
+            device=observation_tensor.device,
+            dtype=observation_tensor.dtype,
+        )
+
+    inferred = _infer_steep_stair_edge_direction(observation_tensor, rl_navigation_conf, terrain_id)
+    if inferred is None:
+        return -torch.ones(
+            observation_tensor.shape[0],
+            device=observation_tensor.device,
+            dtype=observation_tensor.dtype,
+        )
+    fallback = -torch.ones_like(inferred)
+    return torch.where(inferred.abs() > 0.0, inferred.sign(), fallback)
+
+
+def _build_wall_route_lateral_command(observation_tensor, maze_phase, rl_navigation_conf, terrain_id, dtype):
+    """Build slope-approach and stair-hug lateral command for eval-time observations."""
+    if observation_tensor is None or maze_phase is None or terrain_id is None:
+        return None
+
+    wall_dir = _infer_wall_route_direction(observation_tensor, rl_navigation_conf, terrain_id)
+    if wall_dir is None:
+        return None
+
+    command_vy = torch.zeros(terrain_id.shape[0], device=terrain_id.device, dtype=dtype)
+    wall_dir = wall_dir.to(device=command_vy.device, dtype=command_vy.dtype)
+
+    if bool(rl_navigation_conf.get("slope_wall_approach_enabled", False)):
+        slope_mask = (~maze_phase) & (terrain_id == 1)
+        slope_vy = float(rl_navigation_conf.get("slope_wall_approach_vy", 0.055))
+        command_vy = torch.where(slope_mask, slope_vy * wall_dir, command_vy)
+
+    if bool(rl_navigation_conf.get("stairs_wall_hug_enabled", False)):
+        stairs_mask = (~maze_phase) & (terrain_id == 2)
+        stairs_vy = float(rl_navigation_conf.get("stairs_wall_hug_vy", 0.085))
+        command_vy = torch.where(stairs_mask, stairs_vy * wall_dir, command_vy)
+
+    if bool(rl_navigation_conf.get("steep_stairs_edge_enabled", False)):
+        steep_mask = (~maze_phase) & (terrain_id == 3)
+        steep_vy = float(rl_navigation_conf.get("steep_stairs_edge_vy", 0.105))
+        command_vy = torch.where(steep_mask, steep_vy * wall_dir, command_vy)
+
+    return torch.clamp(command_vy, -0.3, 0.3)
+
+
 class Agent(BaseAgent):
     """KaiwuDRL-facing PPO agent wrapper."""
 
@@ -396,12 +463,12 @@ class Agent(BaseAgent):
                 device=policy_obs.device,
                 dtype=policy_obs.dtype,
             ).expand(policy_obs.shape[0], -1)
-            if bool(self.eval_rl_nav_conf.get("terrain_phase_speed_enabled", False)):
-                terrain_id = _infer_pre_maze_terrain_class(
-                    eval_policy_obs,
-                    self.eval_rl_nav_conf,
-                )
-                if terrain_id is not None:
+            terrain_id = _infer_pre_maze_terrain_class(
+                eval_policy_obs,
+                self.eval_rl_nav_conf,
+            )
+            if terrain_id is not None:
+                if bool(self.eval_rl_nav_conf.get("terrain_phase_speed_enabled", False)):
                     if self.eval_slope_command is not None:
                         slope_command = self.eval_slope_command.to(
                             device=policy_obs.device,
@@ -420,18 +487,16 @@ class Agent(BaseAgent):
                             dtype=policy_obs.dtype,
                         ).expand(policy_obs.shape[0], -1)
                         command = torch.where((terrain_id == 3).unsqueeze(1), steep_stairs_command, command)
-                    edge_dir = _infer_steep_stair_edge_direction(
-                        eval_policy_obs,
-                        self.eval_rl_nav_conf,
-                        terrain_id,
-                    )
-                    if edge_dir is not None:
-                        edge_vy = float(self.eval_rl_nav_conf.get("steep_stairs_edge_vy", 0.045))
-                        command[:, 1] = torch.where(
-                            terrain_id == 3,
-                            torch.clamp(edge_vy * edge_dir.to(command.dtype), -0.3, 0.3),
-                            command[:, 1],
-                        )
+                wall_vy = _build_wall_route_lateral_command(
+                    eval_policy_obs,
+                    maze_phase,
+                    self.eval_rl_nav_conf,
+                    terrain_id,
+                    command.dtype,
+                )
+                if wall_vy is not None:
+                    command = command.clone()
+                    command[:, 1] = wall_vy
             maze_command = self.eval_maze_command.to(
                 device=policy_obs.device,
                 dtype=policy_obs.dtype,

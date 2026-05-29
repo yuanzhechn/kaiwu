@@ -660,6 +660,7 @@ class RewardProcess(RewardProcessBase):
 
     def _reward_steep_stair_edge_bias(
         self,
+        command_name: str = "base_velocity",
         row_start: int = 2,
         row_end: int = 14,
         front_cols: int = 10,
@@ -681,11 +682,18 @@ class RewardProcess(RewardProcessBase):
         edge_imbalance_deadband: float = 0.18,
         edge_imbalance_scale: float = 0.35,
         min_forward_speed: float = 0.20,
+        lateral_cmd_threshold: float = 0.075,
+        lateral_speed_scale: float = 0.10,
+        lateral_follow_scale: float = 0.055,
+        lateral_route_weight: float = 0.85,
+        forward_gate_floor: float = 0.30,
+        score_scale: float = 4.0,
     ):
-        """Reward edge-biased routing only on steep stair-like terrain.
+        """Reward wall-side routing on stair commands while keeping slopes gated out.
 
-        The gate uses step discontinuity, second differences, and flat/riser
-        ratios so continuous slopes do not receive this reward.
+        The geometric gate is noisy on high stairs, so the stair command itself
+        is also used as a gate.  Slope approach commands stay below
+        ``lateral_cmd_threshold`` and therefore do not receive this reward.
         """
         grid = self._height_grid()
         if grid is None:
@@ -752,8 +760,92 @@ class RewardProcess(RewardProcessBase):
         )
 
         asset = self._get_robot_asset()
-        forward_gate = (asset.data.root_lin_vel_b[:, 0] > float(min_forward_speed)).float()
-        return steep_gate * non_maze_gate * forward_gate * torch.maximum(relief_score, imbalance_score)
+        actual_vx = asset.data.root_lin_vel_b[:, 0]
+        forward_gate = torch.clamp(
+            actual_vx / max(float(min_forward_speed), 1e-6),
+            min=float(forward_gate_floor),
+            max=1.0,
+        )
+        terrain_edge_score = torch.maximum(relief_score, imbalance_score)
+
+        cmd_vy = self._tracking_command(command_name)[:, 1]
+        actual_vy = asset.data.root_lin_vel_b[:, 1]
+        lateral_active = (cmd_vy.abs() > float(lateral_cmd_threshold)).float()
+        route_dir = torch.sign(cmd_vy)
+        lateral_progress = torch.clamp(
+            actual_vy * route_dir / max(float(lateral_speed_scale), 1e-6),
+            0.0,
+            1.0,
+        )
+        lateral_follow = torch.exp(
+            -torch.square((actual_vy - cmd_vy) / max(float(lateral_follow_scale), 1e-6))
+        )
+        lateral_route_score = lateral_active * torch.maximum(lateral_progress, 0.35 * lateral_follow)
+
+        command_gated_edge_score = torch.maximum(
+            steep_gate * terrain_edge_score,
+            float(lateral_route_weight) * lateral_route_score,
+        )
+        edge_score = torch.clamp(float(score_scale) * command_gated_edge_score, 0.0, 1.0)
+        return non_maze_gate * forward_gate * edge_score
+
+    def _reward_steep_stair_wall_route_violation(
+        self,
+        command_name: str = "base_velocity",
+        stair_cmd_threshold: float = 0.08,
+        desired_lateral_speed: float = 0.055,
+        progress_deadband: float = 0.005,
+        follow_deadband: float = 0.020,
+        follow_error_scale: float = 0.085,
+        wrong_way_scale: float = 0.070,
+        maze_goal_dist_gate: float = 20.0,
+        min_forward_speed: float = -0.05,
+    ):
+        """Penalize ignoring the commanded wall route on stair phases.
+
+        Slope approach uses a smaller lateral command, so this term only turns
+        on for stair/steep-stair wall-hug commands.
+        """
+        asset = self._get_robot_asset()
+        cmd_vy = self._tracking_command(command_name)[:, 1]
+        actual_vy = asset.data.root_lin_vel_b[:, 1]
+        actual_vx = asset.data.root_lin_vel_b[:, 0]
+
+        route_dir = torch.sign(cmd_vy)
+        active = (cmd_vy.abs() >= float(stair_cmd_threshold)).float()
+        forward_gate = (actual_vx > float(min_forward_speed)).float()
+
+        if hasattr(self.env, "goal_positions") and self.env.goal_positions is not None:
+            _, goal_dist = self._goal_delta_body()
+            non_maze_gate = (goal_dist > float(maze_goal_dist_gate)).float()
+        else:
+            non_maze_gate = torch.ones_like(active)
+
+        signed_lateral_speed = actual_vy * route_dir
+        no_progress = torch.clamp(
+            (float(desired_lateral_speed) - signed_lateral_speed - float(progress_deadband))
+            / max(float(desired_lateral_speed), 1e-6),
+            0.0,
+            1.0,
+        )
+        follow_error = torch.clamp(
+            (torch.abs(actual_vy - cmd_vy) - float(follow_deadband))
+            / max(float(follow_error_scale), 1e-6),
+            0.0,
+            1.0,
+        )
+        wrong_way = torch.clamp(
+            (-signed_lateral_speed - float(progress_deadband)) / max(float(wrong_way_scale), 1e-6),
+            0.0,
+            1.0,
+        )
+
+        violation = torch.clamp(
+            0.55 * no_progress + 0.30 * follow_error + 0.45 * wrong_way,
+            0.0,
+            1.0,
+        )
+        return active * non_maze_gate * forward_gate * violation
 
     def _goal_vector_body(self):
         local_goal, dist = self._goal_delta_body()
