@@ -1324,7 +1324,7 @@ def _infer_wall_route_direction_from_obs(obs, usr_conf, terrain_id=None):
 
 
 def _build_wall_route_lateral_command(obs, maze_phase, usr_conf, terrain_id, dtype):
-    """Build a phase-aware lateral command: approach wall on slopes, hold it on stairs."""
+    """Build a phase-aware lateral command for stair wall-hugging."""
     if obs is None or maze_phase is None or terrain_id is None:
         return None
 
@@ -1556,6 +1556,11 @@ def _apply_phase_conditioned_command(
     wall_route_active_threshold = float(rl_nav_conf.get("wall_route_active_cmd_threshold", 0.035))
     wall_route_strong_threshold = float(rl_nav_conf.get("wall_route_strong_cmd_threshold", 0.20))
     wall_cmd_abs = command[:, 1].abs()
+    slope_wall_mask = (~maze_phase) & (terrain_id == 1)
+    stair_wall_mask = (~maze_phase) & ((terrain_id == 2) | (terrain_id == 3))
+    stair_wall_active = stair_wall_mask & (wall_cmd_abs > wall_route_active_threshold)
+    stair_wall_strong = stair_wall_mask & (wall_cmd_abs > wall_route_strong_threshold)
+    zero_wall_cmd = torch.zeros_like(command[:, 1])
     stats = {
         "rl_phase_command_vx": command[:, 0].detach(),
         "rl_phase_maze_ratio": maze_phase.float().detach(),
@@ -1566,8 +1571,12 @@ def _apply_phase_conditioned_command(
         "rl_phase_active_steep_stairs_ratio": ((terrain_id == 3) & (~maze_phase)).float().detach(),
         "rl_phase_edge_cmd_vy": command[:, 1].detach(),
         "rl_phase_wall_cmd_vy": command[:, 1].detach(),
-        "rl_phase_wall_route_active_ratio": (wall_cmd_abs > wall_route_active_threshold).float().detach(),
-        "rl_phase_wall_route_strong_ratio": (wall_cmd_abs > wall_route_strong_threshold).float().detach(),
+        "rl_phase_slope_wall_cmd_vy": torch.where(slope_wall_mask, command[:, 1], zero_wall_cmd).detach(),
+        "rl_phase_stair_wall_cmd_vy": torch.where(stair_wall_mask, command[:, 1], zero_wall_cmd).detach(),
+        "rl_phase_wall_route_active_ratio": stair_wall_active.float().detach(),
+        "rl_phase_wall_route_strong_ratio": stair_wall_strong.float().detach(),
+        "rl_phase_stair_wall_route_active_ratio": stair_wall_active.float().detach(),
+        "rl_phase_stair_wall_route_strong_ratio": stair_wall_strong.float().detach(),
         "rl_phase_steep_direct_block_ratio": direct_block_mask.float().detach(),
     }
     if terrain_features is not None:
@@ -1683,12 +1692,16 @@ def _compute_wall_route_rollout_shaping(phase_stats, critic_obs, usr_conf):
         return None, {}
 
     cmd_vy = phase_stats["rl_phase_wall_cmd_vy"].to(device=critic_obs.device, dtype=critic_obs.dtype)
-    active = phase_stats.get("rl_phase_wall_route_active_ratio")
+    active = phase_stats.get("rl_phase_stair_wall_route_active_ratio")
+    if active is None:
+        active = phase_stats.get("rl_phase_wall_route_active_ratio")
     if active is None:
         active = (cmd_vy.abs() > float(rl_nav_conf.get("wall_route_active_cmd_threshold", 0.035))).float()
     else:
         active = active.to(device=critic_obs.device, dtype=critic_obs.dtype)
-    strong = phase_stats.get("rl_phase_wall_route_strong_ratio")
+    strong = phase_stats.get("rl_phase_stair_wall_route_strong_ratio")
+    if strong is None:
+        strong = phase_stats.get("rl_phase_wall_route_strong_ratio")
     if strong is None:
         strong = (cmd_vy.abs() > float(rl_nav_conf.get("wall_route_strong_cmd_threshold", 0.20))).float()
     else:
