@@ -18,7 +18,12 @@ from tools.base_env.base_reward import RewardProcessBase
 class RewardProcess(RewardProcessBase):
 
     def _tracking_command(self, command_name: str = "base_velocity"):
-        return self.env.command_manager.get_command(command_name)
+        command = self.env.command_manager.get_command(command_name)
+        if command_name == "base_velocity":
+            cached = getattr(self.env, "_rl_phase_base_velocity_command", None)
+            if cached is not None and getattr(cached, "shape", None) == command.shape:
+                return cached.to(device=command.device, dtype=command.dtype)
+        return command
 
     @staticmethod
     def _quat_to_roll_pitch(quat: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:

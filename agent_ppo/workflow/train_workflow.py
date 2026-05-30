@@ -945,7 +945,7 @@ def _sample_runtime_physics_metrics(env, logger=None, critic_obs=None):
                 )
             return _estimate_physics_metrics_from_critic_obs(critic_obs)
 
-        cmd = isaac_env.command_manager.get_command("base_velocity")  # (N, 3)
+        cmd = _get_cached_phase_base_velocity_command(isaac_env, env)
         asset = _find_robot_asset_in_scene(isaac_env)
         if asset is None:
             if logger is not None and not getattr(env, "_physics_stats_error_logged", False):
@@ -991,6 +991,7 @@ def _sample_runtime_physics_metrics(env, logger=None, critic_obs=None):
 def _override_env_base_velocity_command(env, command, logger=None):
     """Best-effort override of Isaac Lab's sampled base_velocity command."""
     isaac_env = _resolve_wrapped_isaac_env(env)
+    _cache_phase_base_velocity_command(env, command, isaac_env)
     if isaac_env is None or not hasattr(isaac_env, "command_manager"):
         if logger is not None and not getattr(env, "_nav_command_error_logged", False):
             env._nav_command_error_logged = True
@@ -1014,6 +1015,30 @@ def _override_env_base_velocity_command(env, command, logger=None):
             env._nav_command_error_logged = True
             logger.warning(f"[Navigation] Failed to override base_velocity command: {exc}")
         return False
+
+
+def _cache_phase_base_velocity_command(env, command, isaac_env=None):
+    """Store phase command where rewards and monitor code can read it reliably."""
+    cached = command.detach().clone()
+    try:
+        setattr(env, "_rl_phase_base_velocity_command", cached)
+    except Exception:
+        pass
+    if isaac_env is not None and isaac_env is not env:
+        try:
+            setattr(isaac_env, "_rl_phase_base_velocity_command", cached)
+        except Exception:
+            pass
+
+
+def _get_cached_phase_base_velocity_command(isaac_env, wrapper_env=None):
+    """Prefer phase command cache, falling back to Isaac command manager."""
+    base_cmd = isaac_env.command_manager.get_command("base_velocity")
+    for source in (isaac_env, wrapper_env):
+        cached = getattr(source, "_rl_phase_base_velocity_command", None)
+        if cached is not None and getattr(cached, "shape", None) == base_cmd.shape:
+            return cached.to(device=base_cmd.device, dtype=base_cmd.dtype)
+    return base_cmd
 
 
 def _compute_uniform_range_midpoint(range_values, default_value: float) -> float:

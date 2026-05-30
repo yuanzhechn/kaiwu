@@ -119,9 +119,9 @@ eval_command = [0.8, 0.0, 0.0]
 # pretrained model does not forget stable gait while learning navigation.
 # -----------------------------------------------------------------------------
 [rewards.track_lin_vel_xy]
-weight = 2.80
+weight = 4.20
 [rewards.track_lin_vel_xy.params]
-std = 0.18
+std = 0.14
 command_name = "base_velocity"
 
 [rewards.command_speed_advantage]
@@ -237,7 +237,7 @@ weight = -0.07
 weight = -2.8e-4
 
 [rewards.base_lateral_vel]
-weight = -1.80
+weight = -3.00
 
 [rewards.air_time_variance_penalty]
 weight = -0.70
@@ -258,7 +258,7 @@ near_x_end = 10
 delta_quantile = 0.85
 
 [rewards.steep_stair_edge_bias]
-weight = 3.20
+weight = 6.00
 [rewards.steep_stair_edge_bias.params]
 command_name = "base_velocity"
 row_start = 2
@@ -284,21 +284,21 @@ edge_imbalance_scale = 0.35
 min_forward_speed = 0.20
 lateral_cmd_threshold = 0.200
 lateral_speed_scale = 0.24
-lateral_follow_scale = 0.060
-lateral_route_weight = 4.00
-forward_gate_floor = 0.80
-score_scale = 20.0
+lateral_follow_scale = 0.045
+lateral_route_weight = 6.00
+forward_gate_floor = 0.90
+score_scale = 30.0
 
 [rewards.steep_stair_wall_route_violation]
-weight = -5.50
+weight = -10.00
 [rewards.steep_stair_wall_route_violation.params]
 command_name = "base_velocity"
 stair_cmd_threshold = 0.200
-desired_lateral_speed = 0.240
+desired_lateral_speed = 0.280
 progress_deadband = 0.000
 follow_deadband = 0.002
-follow_error_scale = 0.020
-wrong_way_scale = 0.015
+follow_error_scale = 0.012
+wrong_way_scale = 0.010
 maze_goal_dist_gate = 20.0
 min_forward_speed = -0.05
 
