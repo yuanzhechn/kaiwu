@@ -80,6 +80,7 @@ def build_monitor():
             .add_metric(metrics_name="rl_terrain_like_ratio", expr="avg(rl_terrain_like_ratio{})")
             .add_metric(metrics_name="rl_terrain_not_wall_ratio", expr="avg(rl_terrain_not_wall_ratio{})")
             .add_metric(metrics_name="rl_terrain_sign_consistency", expr="avg(rl_terrain_sign_consistency{})")
+            .add_metric(metrics_name="rl_terrain_steep_cue_count", expr="avg(rl_terrain_steep_cue_count{})")
             .end_panel()
         .end_group()
         .add_group(group_name="Posture", group_name_en="posture_quality")

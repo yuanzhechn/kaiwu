@@ -1118,16 +1118,15 @@ def _compute_pre_maze_terrain_features_from_obs(obs, usr_conf):
         sign_consistency > float(rl_nav_conf.get("terrain_slope_sign_consistency_threshold", 0.55))
     )
     steep_stair_like = torch.zeros_like(stair_like)
+    steep_cue_count = torch.zeros(obs.shape[0], device=obs.device, dtype=obs.dtype)
     if bool(rl_nav_conf.get("steep_stairs_enabled", False)):
-        steep_stair_like = stair_like & (
-            step_strength > float(rl_nav_conf.get("steep_stairs_step_threshold", 0.135))
-        ) & (
-            second_diff > float(rl_nav_conf.get("steep_stairs_second_diff_threshold", 0.065))
-        ) & (
-            flat_ratio > float(rl_nav_conf.get("steep_stairs_flat_ratio_threshold", 0.35))
-        ) & (
-            riser_ratio > float(rl_nav_conf.get("steep_stairs_riser_ratio_threshold", 0.08))
-        )
+        strong_step = step_strength > float(rl_nav_conf.get("steep_stairs_step_threshold", 0.115))
+        steep_second = second_diff > float(rl_nav_conf.get("steep_stairs_second_diff_threshold", 0.050))
+        steep_flat = flat_ratio > float(rl_nav_conf.get("steep_stairs_flat_ratio_threshold", 0.28))
+        steep_riser = riser_ratio > float(rl_nav_conf.get("steep_stairs_riser_ratio_threshold", 0.060))
+        steep_cue_count = steep_second.float() + steep_flat.float() + steep_riser.float()
+        min_extra_cues = float(rl_nav_conf.get("steep_stairs_min_extra_cues", 1))
+        steep_stair_like = stair_like & strong_step & (steep_cue_count >= min_extra_cues)
 
     terrain_id = torch.zeros(obs.shape[0], dtype=torch.long, device=obs.device)
     terrain_id = torch.where(slope_like, torch.ones_like(terrain_id), terrain_id)
@@ -1145,6 +1144,7 @@ def _compute_pre_maze_terrain_features_from_obs(obs, usr_conf):
         "slope_like": slope_like.float(),
         "stair_like": stair_like.float(),
         "steep_stair_like": steep_stair_like.float(),
+        "steep_cue_count": steep_cue_count,
         "not_wall": not_wall.float(),
     }
 
@@ -1469,6 +1469,7 @@ def _apply_phase_conditioned_command(
                 "rl_terrain_sign_consistency": terrain_features["sign_consistency"].detach(),
                 "rl_terrain_like_ratio": terrain_features["terrain_like"].detach(),
                 "rl_terrain_not_wall_ratio": terrain_features["not_wall"].detach(),
+                "rl_terrain_steep_cue_count": terrain_features["steep_cue_count"].detach(),
             }
         )
     return obs, critic_obs, stats

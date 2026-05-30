@@ -139,15 +139,15 @@ def _infer_pre_maze_terrain_class(observation_tensor, rl_navigation_conf):
     )
     looks_like_steep_stairs = torch.zeros_like(looks_like_stairs)
     if bool(rl_navigation_conf.get("steep_stairs_enabled", False)):
-        looks_like_steep_stairs = looks_like_stairs & (
-            step_strength > float(rl_navigation_conf.get("steep_stairs_step_threshold", 0.135))
-        ) & (
-            second_difference > float(rl_navigation_conf.get("steep_stairs_second_diff_threshold", 0.065))
-        ) & (
-            flat_ratio > float(rl_navigation_conf.get("steep_stairs_flat_ratio_threshold", 0.35))
-        ) & (
-            riser_ratio > float(rl_navigation_conf.get("steep_stairs_riser_ratio_threshold", 0.08))
+        strong_step = step_strength > float(rl_navigation_conf.get("steep_stairs_step_threshold", 0.115))
+        steep_second = second_difference > float(
+            rl_navigation_conf.get("steep_stairs_second_diff_threshold", 0.050)
         )
+        steep_flat = flat_ratio > float(rl_navigation_conf.get("steep_stairs_flat_ratio_threshold", 0.28))
+        steep_riser = riser_ratio > float(rl_navigation_conf.get("steep_stairs_riser_ratio_threshold", 0.060))
+        steep_cue_count = steep_second.float() + steep_flat.float() + steep_riser.float()
+        min_extra_cues = float(rl_navigation_conf.get("steep_stairs_min_extra_cues", 1))
+        looks_like_steep_stairs = looks_like_stairs & strong_step & (steep_cue_count >= min_extra_cues)
 
     terrain_id = torch.zeros(
         observation_tensor.shape[0],
