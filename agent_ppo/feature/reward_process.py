@@ -721,6 +721,11 @@ class RewardProcess(RewardProcessBase):
         edge_imbalance_scale: float = 0.35,
         min_forward_speed: float = 0.20,
         lateral_cmd_threshold: float = 0.075,
+        strong_lateral_cmd_threshold: float = 0.20,
+        weak_route_scale: float = 0.25,
+        desired_lateral_speed_ratio: float = 0.70,
+        min_desired_lateral_speed: float = 0.035,
+        max_desired_lateral_speed: float = 0.24,
         lateral_speed_scale: float = 0.10,
         lateral_follow_scale: float = 0.055,
         lateral_route_weight: float = 0.85,
@@ -729,9 +734,9 @@ class RewardProcess(RewardProcessBase):
     ):
         """Reward wall-side routing on stair commands while keeping slopes gated out.
 
-        The geometric gate is noisy on high stairs, so the stair command itself
-        is also used as a gate.  Slope approach commands stay below
-        ``lateral_cmd_threshold`` and therefore do not receive this reward.
+        The command magnitude controls how strong the route bias is, while the
+        height scan must still look stair-like so slope approach does not get
+        pulled into the same constraint.
         """
         grid = self._height_grid()
         if grid is None:
@@ -769,6 +774,15 @@ class RewardProcess(RewardProcessBase):
             & (lateral_std < float(lateral_uniformity_max))
             & not_wall
         ).float()
+        stair_route_gate = (
+            (
+                second_diff > float(second_diff_threshold)
+            )
+            | (
+                riser_ratio > float(riser_ratio_threshold)
+            )
+        ) & not_wall
+        stair_route_gate = stair_route_gate.float()
 
         left_start, left_end = self._safe_row_slice(left_rows, 2, 6, rows)
         center_start, center_end = self._safe_row_slice(center_rows, 6, 10, rows)
@@ -802,19 +816,39 @@ class RewardProcess(RewardProcessBase):
 
         cmd_vy = self._tracking_command(command_name)[:, 1]
         actual_vy = asset.data.root_lin_vel_b[:, 1]
-        lateral_active = (cmd_vy.abs() > float(lateral_cmd_threshold)).float()
-        route_dir = torch.sign(cmd_vy)
-        lateral_progress = torch.clamp(
-            actual_vy * route_dir / max(float(lateral_speed_scale), 1e-6),
+        cmd_abs = cmd_vy.abs()
+        lateral_active = stair_route_gate * (cmd_abs > float(lateral_cmd_threshold)).float()
+        strong_den = max(float(strong_lateral_cmd_threshold) - float(lateral_cmd_threshold), 1e-6)
+        route_strength = torch.clamp(
+            (cmd_abs - float(lateral_cmd_threshold)) / strong_den,
             0.0,
             1.0,
         )
+        route_strength = lateral_active * (
+            float(weak_route_scale) + (1.0 - float(weak_route_scale)) * route_strength
+        )
+        route_dir = torch.sign(cmd_vy)
+        target_lateral_speed = torch.clamp(
+            cmd_abs * float(desired_lateral_speed_ratio),
+            min=float(min_desired_lateral_speed),
+            max=float(max_desired_lateral_speed),
+        )
+        lateral_progress = torch.clamp(
+            actual_vy * route_dir / torch.clamp(target_lateral_speed, min=1e-6),
+            0.0,
+            1.0,
+        )
+        follow_scale = torch.clamp(
+            cmd_abs * float(desired_lateral_speed_ratio),
+            min=float(lateral_follow_scale),
+            max=max(float(lateral_speed_scale), float(lateral_follow_scale)),
+        )
         lateral_follow = torch.exp(
-            -torch.square((actual_vy - cmd_vy) / max(float(lateral_follow_scale), 1e-6))
+            -torch.square((actual_vy - cmd_vy) / torch.clamp(follow_scale, min=1e-6))
         )
         lateral_route_score = lateral_active * torch.maximum(lateral_progress, 0.35 * lateral_follow)
 
-        command_gated_edge_score = lateral_active * torch.maximum(
+        command_gated_edge_score = route_strength * torch.maximum(
             steep_gate * terrain_edge_score,
             float(lateral_route_weight) * lateral_route_score,
         )
@@ -824,8 +858,19 @@ class RewardProcess(RewardProcessBase):
     def _reward_steep_stair_wall_route_violation(
         self,
         command_name: str = "base_velocity",
+        row_start: int = 2,
+        row_end: int = 14,
+        front_cols: int = 10,
         stair_cmd_threshold: float = 0.08,
+        strong_lateral_cmd_threshold: float = 0.20,
+        weak_violation_scale: float = 0.25,
         desired_lateral_speed: float = 0.055,
+        desired_lateral_speed_ratio: float = 0.70,
+        min_desired_lateral_speed: float = 0.035,
+        second_diff_threshold: float = 0.050,
+        riser_delta_threshold: float = 0.08,
+        riser_ratio_threshold: float = 0.060,
+        wall_min_height: float = -1.05,
         progress_deadband: float = 0.005,
         follow_deadband: float = 0.020,
         follow_error_scale: float = 0.085,
@@ -843,20 +888,68 @@ class RewardProcess(RewardProcessBase):
         actual_vy = asset.data.root_lin_vel_b[:, 1]
         actual_vx = asset.data.root_lin_vel_b[:, 0]
 
-        route_dir = torch.sign(cmd_vy)
-        active = (cmd_vy.abs() >= float(stair_cmd_threshold)).float()
-        forward_gate = (actual_vx > float(min_forward_speed)).float()
+        stair_route_gate = torch.ones(self.env.num_envs, device=self.env.device)
+        grid = self._height_grid()
+        if grid is not None:
+            rows = grid.shape[1]
+            cols = grid.shape[2]
+            row_start = max(0, min(int(row_start), rows - 1))
+            row_end = max(row_start + 1, min(int(row_end), rows))
+            front_cols = max(2, min(int(front_cols), cols))
+            sector = grid[:, row_start:row_end, :front_cols]
+            dx = sector[:, :, 1:] - sector[:, :, :-1]
+            abs_dx = dx.abs()
+            second_diff = (
+                (dx[:, :, 1:] - dx[:, :, :-1]).abs().mean(dim=(1, 2))
+                if dx.shape[2] > 1
+                else torch.zeros(self.env.num_envs, device=grid.device, dtype=grid.dtype)
+            )
+            riser_ratio = (abs_dx > float(riser_delta_threshold)).float().mean(dim=(1, 2))
+            not_wall = sector.amin(dim=(1, 2)) > float(wall_min_height)
+            stair_route_gate = (
+                (
+                    second_diff > float(second_diff_threshold)
+                )
+                | (
+                    riser_ratio > float(riser_ratio_threshold)
+                )
+            ) & not_wall
+            stair_route_gate = stair_route_gate.float()
 
-        signed_lateral_speed = actual_vy * route_dir
-        no_progress = torch.clamp(
-            (float(desired_lateral_speed) - signed_lateral_speed - float(progress_deadband))
-            / max(float(desired_lateral_speed), 1e-6),
+        route_dir = torch.sign(cmd_vy)
+        cmd_abs = cmd_vy.abs()
+        active = stair_route_gate * (cmd_abs >= float(stair_cmd_threshold)).float()
+        strong_den = max(float(strong_lateral_cmd_threshold) - float(stair_cmd_threshold), 1e-6)
+        violation_strength = torch.clamp(
+            (cmd_abs - float(stair_cmd_threshold)) / strong_den,
             0.0,
             1.0,
         )
+        violation_strength = active * (
+            float(weak_violation_scale) + (1.0 - float(weak_violation_scale)) * violation_strength
+        )
+        forward_gate = (actual_vx > float(min_forward_speed)).float()
+
+        signed_lateral_speed = actual_vy * route_dir
+        target_lateral_speed = torch.clamp(
+            cmd_abs * float(desired_lateral_speed_ratio),
+            min=float(min_desired_lateral_speed),
+            max=float(desired_lateral_speed),
+        )
+        no_progress = torch.clamp(
+            (target_lateral_speed - signed_lateral_speed - float(progress_deadband))
+            / torch.clamp(target_lateral_speed, min=1e-6),
+            0.0,
+            1.0,
+        )
+        dynamic_follow_scale = torch.clamp(
+            cmd_abs * 0.35,
+            min=float(follow_error_scale),
+            max=max(float(desired_lateral_speed) * 0.5, float(follow_error_scale)),
+        )
         follow_error = torch.clamp(
             (torch.abs(actual_vy - cmd_vy) - float(follow_deadband))
-            / max(float(follow_error_scale), 1e-6),
+            / torch.clamp(dynamic_follow_scale, min=1e-6),
             0.0,
             1.0,
         )
@@ -871,7 +964,7 @@ class RewardProcess(RewardProcessBase):
             0.0,
             1.0,
         )
-        return active * forward_gate * violation
+        return violation_strength * forward_gate * violation
 
     def _goal_vector_body(self):
         local_goal, dist = self._goal_delta_body()

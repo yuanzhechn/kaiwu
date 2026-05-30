@@ -1531,6 +1531,9 @@ def _apply_phase_conditioned_command(
     if update_env_command:
         _override_env_base_velocity_command(env, command, logger)
 
+    wall_route_active_threshold = float(rl_nav_conf.get("wall_route_active_cmd_threshold", 0.035))
+    wall_route_strong_threshold = float(rl_nav_conf.get("wall_route_strong_cmd_threshold", 0.20))
+    wall_cmd_abs = command[:, 1].abs()
     stats = {
         "rl_phase_command_vx": command[:, 0].detach(),
         "rl_phase_maze_ratio": maze_phase.float().detach(),
@@ -1541,6 +1544,8 @@ def _apply_phase_conditioned_command(
         "rl_phase_active_steep_stairs_ratio": ((terrain_id == 3) & (~maze_phase)).float().detach(),
         "rl_phase_edge_cmd_vy": command[:, 1].detach(),
         "rl_phase_wall_cmd_vy": command[:, 1].detach(),
+        "rl_phase_wall_route_active_ratio": (wall_cmd_abs > wall_route_active_threshold).float().detach(),
+        "rl_phase_wall_route_strong_ratio": (wall_cmd_abs > wall_route_strong_threshold).float().detach(),
     }
     if terrain_features is not None:
         stats.update(
