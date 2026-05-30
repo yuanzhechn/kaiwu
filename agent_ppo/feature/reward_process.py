@@ -732,12 +732,6 @@ class RewardProcess(RewardProcessBase):
             & not_wall
         ).float()
 
-        if hasattr(self.env, "goal_positions") and self.env.goal_positions is not None:
-            _, goal_dist = self._goal_delta_body()
-            non_maze_gate = (goal_dist > float(maze_goal_dist_gate)).float()
-        else:
-            non_maze_gate = torch.ones_like(steep_gate)
-
         left_start, left_end = self._safe_row_slice(left_rows, 2, 6, rows)
         center_start, center_end = self._safe_row_slice(center_rows, 6, 10, rows)
         right_start, right_end = self._safe_row_slice(right_rows, 10, 14, rows)
@@ -782,12 +776,12 @@ class RewardProcess(RewardProcessBase):
         )
         lateral_route_score = lateral_active * torch.maximum(lateral_progress, 0.35 * lateral_follow)
 
-        command_gated_edge_score = torch.maximum(
+        command_gated_edge_score = lateral_active * torch.maximum(
             steep_gate * terrain_edge_score,
             float(lateral_route_weight) * lateral_route_score,
         )
         edge_score = torch.clamp(float(score_scale) * command_gated_edge_score, 0.0, 1.0)
-        return non_maze_gate * forward_gate * edge_score
+        return forward_gate * edge_score
 
     def _reward_steep_stair_wall_route_violation(
         self,
@@ -815,12 +809,6 @@ class RewardProcess(RewardProcessBase):
         active = (cmd_vy.abs() >= float(stair_cmd_threshold)).float()
         forward_gate = (actual_vx > float(min_forward_speed)).float()
 
-        if hasattr(self.env, "goal_positions") and self.env.goal_positions is not None:
-            _, goal_dist = self._goal_delta_body()
-            non_maze_gate = (goal_dist > float(maze_goal_dist_gate)).float()
-        else:
-            non_maze_gate = torch.ones_like(active)
-
         signed_lateral_speed = actual_vy * route_dir
         no_progress = torch.clamp(
             (float(desired_lateral_speed) - signed_lateral_speed - float(progress_deadband))
@@ -845,7 +833,7 @@ class RewardProcess(RewardProcessBase):
             0.0,
             1.0,
         )
-        return active * non_maze_gate * forward_gate * violation
+        return active * forward_gate * violation
 
     def _goal_vector_body(self):
         local_goal, dist = self._goal_delta_body()
