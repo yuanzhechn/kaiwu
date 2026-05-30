@@ -1519,6 +1519,28 @@ def _apply_phase_conditioned_command(
         fallback = _build_phase_command_fallback(obs, maze_phase, usr_conf, obs.dtype)
         command[phase_changed | invalid] = fallback[phase_changed | invalid]
 
+    direct_block_mask = torch.zeros(obs.shape[0], dtype=torch.bool, device=obs.device)
+    if bool(rl_nav_conf.get("steep_stairs_block_direct_enabled", False)) and obs.shape[-1] >= 2:
+        block_cmd_threshold = float(rl_nav_conf.get("steep_stairs_block_cmd_threshold", 0.20))
+        required_signed_vy = float(rl_nav_conf.get("steep_stairs_block_required_signed_vy", 0.050))
+        block_vx = float(rl_nav_conf.get("steep_stairs_block_vx", 0.20))
+        route_dir = torch.sign(command[:, 1])
+        signed_vy = obs[:, 1] * route_dir
+        direct_block_mask = (
+            (~maze_phase)
+            & (terrain_id == 3)
+            & (command[:, 1].abs() >= block_cmd_threshold)
+            & (signed_vy < required_signed_vy)
+        )
+        if direct_block_mask.any():
+            command = command.clone()
+            command[:, 0] = torch.where(
+                direct_block_mask,
+                torch.full_like(command[:, 0], block_vx),
+                command[:, 0],
+            )
+            state["command"] = command
+
     obs = obs.clone()
     if obs.shape[-1] >= 9:
         obs[:, 6:9] = command
@@ -1546,6 +1568,7 @@ def _apply_phase_conditioned_command(
         "rl_phase_wall_cmd_vy": command[:, 1].detach(),
         "rl_phase_wall_route_active_ratio": (wall_cmd_abs > wall_route_active_threshold).float().detach(),
         "rl_phase_wall_route_strong_ratio": (wall_cmd_abs > wall_route_strong_threshold).float().detach(),
+        "rl_phase_steep_direct_block_ratio": direct_block_mask.float().detach(),
     }
     if terrain_features is not None:
         stats.update(
@@ -1643,6 +1666,83 @@ def _average_navigation_metric_history(nav_metric_values):
     return aggregated
 
 
+def _compute_wall_route_rollout_shaping(phase_stats, critic_obs, usr_conf):
+    """Direct rollout shaping for stair wall routing.
+
+    Reward manager diagnostics showed the custom reward terms can remain zero
+    even when the phase command is active.  This path applies the same signal in
+    the PPO rollout where the phase command and post-step velocity are both
+    available.
+    """
+    rl_nav_conf = usr_conf.get("rl_navigation", {}) if usr_conf is not None else {}
+    if not bool(rl_nav_conf.get("wall_route_rollout_shaping_enabled", True)):
+        return None, {}
+    if critic_obs is None or not hasattr(critic_obs, "shape") or critic_obs.shape[-1] < 2:
+        return None, {}
+    if not phase_stats or "rl_phase_wall_cmd_vy" not in phase_stats:
+        return None, {}
+
+    cmd_vy = phase_stats["rl_phase_wall_cmd_vy"].to(device=critic_obs.device, dtype=critic_obs.dtype)
+    active = phase_stats.get("rl_phase_wall_route_active_ratio")
+    if active is None:
+        active = (cmd_vy.abs() > float(rl_nav_conf.get("wall_route_active_cmd_threshold", 0.035))).float()
+    else:
+        active = active.to(device=critic_obs.device, dtype=critic_obs.dtype)
+    strong = phase_stats.get("rl_phase_wall_route_strong_ratio")
+    if strong is None:
+        strong = (cmd_vy.abs() > float(rl_nav_conf.get("wall_route_strong_cmd_threshold", 0.20))).float()
+    else:
+        strong = strong.to(device=critic_obs.device, dtype=critic_obs.dtype)
+
+    actual_vy = critic_obs[:, 1]
+    cmd_abs = cmd_vy.abs()
+    route_dir = torch.sign(cmd_vy)
+    signed_vy = actual_vy * route_dir
+
+    target_ratio = float(rl_nav_conf.get("wall_route_rollout_target_ratio", 0.75))
+    min_target = float(rl_nav_conf.get("wall_route_rollout_min_target_vy", 0.035))
+    max_target = float(rl_nav_conf.get("wall_route_rollout_max_target_vy", 0.240))
+    target_vy = torch.clamp(cmd_abs * target_ratio, min=min_target, max=max_target)
+
+    progress = torch.clamp(signed_vy / torch.clamp(target_vy, min=1e-6), 0.0, 1.0)
+    no_progress = torch.clamp((target_vy - signed_vy) / torch.clamp(target_vy, min=1e-6), 0.0, 1.0)
+    wrong_way = torch.clamp(-signed_vy / torch.clamp(target_vy, min=1e-6), 0.0, 1.0)
+    forward_speed = torch.clamp(critic_obs[:, 0], min=0.0)
+
+    follow_scale = torch.clamp(
+        cmd_abs * float(rl_nav_conf.get("wall_route_rollout_follow_ratio", 0.40)),
+        min=float(rl_nav_conf.get("wall_route_rollout_min_follow_scale", 0.018)),
+        max=float(rl_nav_conf.get("wall_route_rollout_max_follow_scale", 0.120)),
+    )
+    follow = torch.exp(-torch.square((actual_vy - cmd_vy) / torch.clamp(follow_scale, min=1e-6)))
+
+    strength = active * (
+        1.0 + strong * float(rl_nav_conf.get("wall_route_rollout_strong_bonus", 1.25))
+    )
+    reward_signal = strength * torch.maximum(progress, 0.35 * follow)
+    penalty_signal = strength * torch.clamp(0.70 * no_progress + 0.50 * wrong_way, 0.0, 1.0)
+
+    reward_scale = float(rl_nav_conf.get("wall_route_rollout_reward_scale", 0.090))
+    penalty_scale = float(rl_nav_conf.get("wall_route_rollout_penalty_scale", 0.130))
+    direct_penalty_scale = float(rl_nav_conf.get("wall_route_direct_forward_penalty_scale", 0.080))
+    forward_ref = max(float(rl_nav_conf.get("wall_route_direct_forward_ref", 0.65)), 1e-6)
+    direct_penalty = strong * no_progress * torch.clamp(forward_speed / forward_ref, 0.0, 1.0)
+    shaping = reward_scale * reward_signal - penalty_scale * penalty_signal - direct_penalty_scale * direct_penalty
+
+    stats = {
+        "rl_wall_route_rollout_total": shaping.detach(),
+        "rl_wall_route_rollout_reward": (reward_scale * reward_signal).detach(),
+        "rl_wall_route_rollout_penalty": (penalty_scale * penalty_signal).detach(),
+        "rl_wall_route_direct_forward_penalty": (direct_penalty_scale * direct_penalty).detach(),
+        "reward_steep_stair_edge_bias": reward_signal.detach(),
+        "reward_steep_stair_wall_route_violation": (penalty_signal + direct_penalty).detach(),
+        "rl_wall_route_signed_vy": signed_vy.detach(),
+        "rl_wall_route_target_vy": target_vy.detach(),
+        "rl_wall_route_progress": progress.detach(),
+    }
+    return shaping, stats
+
+
 def collect_rollout_batch(
     env,
     agent,
@@ -1735,6 +1835,19 @@ def collect_rollout_batch(
                 dones,
                 agent.device,
             )
+            wall_route_shaping, wall_route_stats = _compute_wall_route_rollout_shaping(
+                phase_stats,
+                critic_obs,
+                usr_conf,
+            )
+            if wall_route_shaping is not None:
+                if rewards.ndim == 2:
+                    rewards = rewards + wall_route_shaping.view(-1, 1)
+                else:
+                    rewards = rewards + wall_route_shaping
+                for key, value in wall_route_stats.items():
+                    nav_metric_values[key].append(value.float().mean())
+
             timeout_bootstrap_values = _evaluate_timeout_bootstrap_values(
                 obs,
                 critic_obs,
