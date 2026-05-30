@@ -67,7 +67,7 @@ def build_monitor():
         .add_panel(name="Wall Cmd Vy", name_en="rl_phase_wall_cmd_vy", type="line")
             .add_metric(metrics_name="rl_phase_wall_cmd_vy", expr="avg(rl_phase_wall_cmd_vy{})")
             .end_panel()
-        .add_panel(name="Terrain Step Features", name_en="rl_terrain_step_features", type="line")
+        .add_panel(name="地形阶跃特征", name_en="rl_terrain_step_features", type="line")
             .add_metric(metrics_name="rl_terrain_step_strength", expr="avg(rl_terrain_step_strength{})")
             .add_metric(metrics_name="rl_terrain_second_diff", expr="avg(rl_terrain_second_diff{})")
             .end_panel()
