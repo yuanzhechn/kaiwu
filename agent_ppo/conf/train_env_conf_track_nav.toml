@@ -258,7 +258,7 @@ near_x_end = 10
 delta_quantile = 0.85
 
 [rewards.steep_stair_edge_bias]
-weight = 6.00
+weight = 8.00
 [rewards.steep_stair_edge_bias.params]
 command_name = "base_velocity"
 row_start = 2
@@ -268,10 +268,10 @@ left_rows = [2, 6]
 center_rows = [6, 10]
 right_rows = [10, 14]
 step_quantile = 0.90
-steep_step_threshold = 0.135
-second_diff_threshold = 0.065
-flat_ratio_threshold = 0.35
-riser_ratio_threshold = 0.08
+steep_step_threshold = 0.115
+second_diff_threshold = 0.050
+flat_ratio_threshold = 0.28
+riser_ratio_threshold = 0.060
 flat_delta_threshold = 0.02
 riser_delta_threshold = 0.08
 lateral_uniformity_max = 0.18
@@ -283,22 +283,22 @@ edge_imbalance_deadband = 0.18
 edge_imbalance_scale = 0.35
 min_forward_speed = 0.20
 lateral_cmd_threshold = 0.200
-lateral_speed_scale = 0.24
-lateral_follow_scale = 0.045
-lateral_route_weight = 6.00
+lateral_speed_scale = 0.20
+lateral_follow_scale = 0.035
+lateral_route_weight = 8.00
 forward_gate_floor = 0.90
-score_scale = 30.0
+score_scale = 45.0
 
 [rewards.steep_stair_wall_route_violation]
-weight = -10.00
+weight = -14.00
 [rewards.steep_stair_wall_route_violation.params]
 command_name = "base_velocity"
 stair_cmd_threshold = 0.200
 desired_lateral_speed = 0.280
 progress_deadband = 0.000
 follow_deadband = 0.002
-follow_error_scale = 0.012
-wrong_way_scale = 0.010
+follow_error_scale = 0.010
+wrong_way_scale = 0.008
 maze_goal_dist_gate = 20.0
 min_forward_speed = -0.05
 

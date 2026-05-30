@@ -894,7 +894,7 @@ def _find_robot_asset_in_scene(isaac_env):
     return None
 
 
-def _estimate_physics_metrics_from_critic_obs(critic_obs):
+def _estimate_physics_metrics_from_critic_obs(critic_obs, cached_command=None):
     """Fallback physics metrics derived purely from critic observation layout.
 
     critic_obs layout is:
@@ -910,14 +910,18 @@ def _estimate_physics_metrics_from_critic_obs(critic_obs):
     actual_vx = critic_obs[:, 0]
     actual_vy = critic_obs[:, 1]
     actual_yaw = critic_obs[:, 5]
-    cmd_vx = critic_obs[:, 9]
-    cmd_vy = critic_obs[:, 10]
-    cmd_yaw = critic_obs[:, 11]
+    obs_cmd = critic_obs[:, 9:12]
+    if cached_command is not None and getattr(cached_command, "shape", None) == obs_cmd.shape:
+        obs_cmd = cached_command.to(device=critic_obs.device, dtype=critic_obs.dtype)
+    cmd_vx = obs_cmd[:, 0]
+    cmd_vy = obs_cmd[:, 1]
+    cmd_yaw = obs_cmd[:, 2]
 
     return {
         "obs_cmd_vel_x": cmd_vx.mean().item(),
         "obs_cmd_vel_y": cmd_vy.mean().item(),
         "obs_cmd_yaw": cmd_yaw.mean().item(),
+        "obs_phase_cached_cmd_vel_y": cmd_vy.mean().item(),
         "obs_lin_vel_x_error": torch.abs(actual_vx - cmd_vx).mean().item(),
         "obs_lin_vel_y_error": torch.abs(actual_vy - cmd_vy).mean().item(),
         "obs_yaw_error": torch.abs(actual_yaw - cmd_yaw).mean().item(),
@@ -935,6 +939,9 @@ def _sample_runtime_physics_metrics(env, logger=None, critic_obs=None):
     env cannot be unwrapped from the framework wrapper chain.
     """
     try:
+        fallback_command = None
+        if critic_obs is not None and hasattr(critic_obs, "shape") and critic_obs.shape[-1] >= 12:
+            fallback_command = critic_obs[:, 9:12]
         isaac_env = _resolve_wrapped_isaac_env(env)
         if isaac_env is None:
             if logger is not None and not getattr(env, "_physics_stats_error_logged", False):
@@ -943,9 +950,19 @@ def _sample_runtime_physics_metrics(env, logger=None, critic_obs=None):
                     "[PhysicsStats] Failed to unwrap Isaac Lab env; "
                     "falling back to critic_obs for partial physics metrics."
                 )
-            return _estimate_physics_metrics_from_critic_obs(critic_obs)
+            cached_cmd = _get_cached_phase_base_velocity_command(
+                None,
+                env,
+                fallback_command=fallback_command,
+            )
+            return _estimate_physics_metrics_from_critic_obs(critic_obs, cached_cmd)
 
-        cmd = _get_cached_phase_base_velocity_command(isaac_env, env)
+        base_cmd = isaac_env.command_manager.get_command("base_velocity")
+        cmd = _get_cached_phase_base_velocity_command(
+            isaac_env,
+            env,
+            fallback_command=base_cmd,
+        )
         asset = _find_robot_asset_in_scene(isaac_env)
         if asset is None:
             if logger is not None and not getattr(env, "_physics_stats_error_logged", False):
@@ -954,7 +971,7 @@ def _sample_runtime_physics_metrics(env, logger=None, critic_obs=None):
                     "[PhysicsStats] Failed to locate robot asset in scene; "
                     "falling back to critic_obs for partial physics metrics."
                 )
-            return _estimate_physics_metrics_from_critic_obs(critic_obs)
+            return _estimate_physics_metrics_from_critic_obs(critic_obs, cmd)
 
         actual_vx = asset.data.root_lin_vel_b[:, 0]
         actual_vy = asset.data.root_lin_vel_b[:, 1]
@@ -967,6 +984,7 @@ def _sample_runtime_physics_metrics(env, logger=None, critic_obs=None):
             "obs_cmd_vel_x":       cmd_vx.mean().item(),
             "obs_cmd_vel_y":       cmd_vy.mean().item(),
             "obs_cmd_yaw":         cmd_yaw.mean().item(),
+            "obs_phase_cached_cmd_vel_y": cmd_vy.mean().item(),
             "obs_lin_vel_x_error": torch.abs(actual_vx - cmd_vx).mean().item(),
             "obs_lin_vel_y_error": torch.abs(actual_vy - cmd_vy).mean().item(),
             "obs_yaw_error":       torch.abs(actual_yaw - cmd_yaw).mean().item(),
@@ -985,7 +1003,14 @@ def _sample_runtime_physics_metrics(env, logger=None, critic_obs=None):
                 f"[PhysicsStats] Failed to sample physics metrics from Isaac env: {exc}; "
                 "falling back to critic_obs for partial physics metrics."
             )
-        return _estimate_physics_metrics_from_critic_obs(critic_obs)
+        cached_cmd = _get_cached_phase_base_velocity_command(
+            None,
+            env,
+            fallback_command=critic_obs[:, 9:12]
+            if critic_obs is not None and hasattr(critic_obs, "shape") and critic_obs.shape[-1] >= 12
+            else None,
+        )
+        return _estimate_physics_metrics_from_critic_obs(critic_obs, cached_cmd)
 
 
 def _override_env_base_velocity_command(env, command, logger=None):
@@ -1020,21 +1045,54 @@ def _override_env_base_velocity_command(env, command, logger=None):
 def _cache_phase_base_velocity_command(env, command, isaac_env=None):
     """Store phase command where rewards and monitor code can read it reliably."""
     cached = command.detach().clone()
-    try:
-        setattr(env, "_rl_phase_base_velocity_command", cached)
-    except Exception:
-        pass
-    if isaac_env is not None and isaac_env is not env:
+    for source in _iter_phase_command_cache_sources(env, isaac_env):
         try:
-            setattr(isaac_env, "_rl_phase_base_velocity_command", cached)
+            setattr(source, "_rl_phase_base_velocity_command", cached)
         except Exception:
             pass
 
 
-def _get_cached_phase_base_velocity_command(isaac_env, wrapper_env=None):
+def _iter_phase_command_cache_sources(*roots):
+    """Yield likely env/manager objects that should share phase command cache."""
+    seen_ids = set()
+    pending = [root for root in roots if root is not None]
+    while pending:
+        candidate = pending.pop(0)
+        if candidate is None or id(candidate) in seen_ids:
+            continue
+        seen_ids.add(id(candidate))
+        yield candidate
+        for attr_name in (
+            "command_manager",
+            "env",
+            "_env",
+            "unwrapped",
+            "wrapped_env",
+            "_wrapped_env",
+            "venv",
+            "isaac_env",
+            "_isaac_env",
+            "sim_env",
+            "_sim_env",
+            "task",
+            "_task",
+        ):
+            try:
+                child = getattr(candidate, attr_name, None)
+            except Exception:
+                child = None
+            if child is not None and id(child) not in seen_ids:
+                pending.append(child)
+
+
+def _get_cached_phase_base_velocity_command(isaac_env, wrapper_env=None, fallback_command=None):
     """Prefer phase command cache, falling back to Isaac command manager."""
-    base_cmd = isaac_env.command_manager.get_command("base_velocity")
-    for source in (isaac_env, wrapper_env):
+    base_cmd = fallback_command
+    if base_cmd is None and isaac_env is not None and hasattr(isaac_env, "command_manager"):
+        base_cmd = isaac_env.command_manager.get_command("base_velocity")
+    if base_cmd is None:
+        return None
+    for source in _iter_phase_command_cache_sources(wrapper_env, isaac_env):
         cached = getattr(source, "_rl_phase_base_velocity_command", None)
         if cached is not None and getattr(cached, "shape", None) == base_cmd.shape:
             return cached.to(device=base_cmd.device, dtype=base_cmd.dtype)
@@ -1480,6 +1538,7 @@ def _apply_phase_conditioned_command(
         "rl_phase_slope_ratio": (terrain_id == 1).float().detach(),
         "rl_phase_stairs_ratio": ((terrain_id == 2) | (terrain_id == 3)).float().detach(),
         "rl_phase_steep_stairs_ratio": (terrain_id == 3).float().detach(),
+        "rl_phase_active_steep_stairs_ratio": ((terrain_id == 3) & (~maze_phase)).float().detach(),
         "rl_phase_edge_cmd_vy": command[:, 1].detach(),
         "rl_phase_wall_cmd_vy": command[:, 1].detach(),
     }

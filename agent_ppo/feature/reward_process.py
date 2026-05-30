@@ -20,10 +20,43 @@ class RewardProcess(RewardProcessBase):
     def _tracking_command(self, command_name: str = "base_velocity"):
         command = self.env.command_manager.get_command(command_name)
         if command_name == "base_velocity":
-            cached = getattr(self.env, "_rl_phase_base_velocity_command", None)
-            if cached is not None and getattr(cached, "shape", None) == command.shape:
-                return cached.to(device=command.device, dtype=command.dtype)
+            for source in self._phase_command_cache_sources(self.env):
+                cached = getattr(source, "_rl_phase_base_velocity_command", None)
+                if cached is not None and getattr(cached, "shape", None) == command.shape:
+                    return cached.to(device=command.device, dtype=command.dtype)
         return command
+
+    @staticmethod
+    def _phase_command_cache_sources(*roots):
+        seen_ids = set()
+        pending = [root for root in roots if root is not None]
+        while pending:
+            candidate = pending.pop(0)
+            if candidate is None or id(candidate) in seen_ids:
+                continue
+            seen_ids.add(id(candidate))
+            yield candidate
+            for attr_name in (
+                "command_manager",
+                "env",
+                "_env",
+                "unwrapped",
+                "wrapped_env",
+                "_wrapped_env",
+                "venv",
+                "isaac_env",
+                "_isaac_env",
+                "sim_env",
+                "_sim_env",
+                "task",
+                "_task",
+            ):
+                try:
+                    child = getattr(candidate, attr_name, None)
+                except Exception:
+                    child = None
+                if child is not None and id(child) not in seen_ids:
+                    pending.append(child)
 
     @staticmethod
     def _quat_to_roll_pitch(quat: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
