@@ -124,9 +124,9 @@ weight = 1.25
 [rewards.command_speed_advantage.params]
 command_name = "base_velocity"
 deadband = 0.02
-surplus_scale = 0.32
+surplus_scale = 0.38
 lag_scale = 0.55
-max_surplus = 0.60
+max_surplus = 0.50
 max_lag = 0.70
 lag_penalty_scale = 1.10
 min_command = 0.10
@@ -144,16 +144,16 @@ weight = -0.70
 weight = -0.65
 
 [rewards.joint_acc]
-weight = -6.0e-7
+weight = -7.0e-7
 
 [rewards.energy]
-weight = -1.0e-4
+weight = -1.35e-4
 
 [rewards.energy_score_formula]
-weight = 1.20
+weight = 1.55
 
 [rewards.joint_torques]
-weight = -4.5e-5
+weight = -5.5e-5
 
 [rewards.dof_pos_limits]
 weight = -0.3
@@ -164,10 +164,10 @@ weight = -0.38
 target_height = 0.38
 
 [rewards.action_rate]
-weight = -0.019
+weight = -0.022
 
 [rewards.action_smoothness]
-weight = -0.020
+weight = -0.024
 
 [rewards.undesired_contacts]
 weight = -0.3
@@ -181,7 +181,7 @@ weight = -7.0
 weight = -1.35
 
 [rewards.pose_score_formula]
-weight = 1.75
+weight = 1.45
 
 [rewards.posture_stability]
 weight = -1.15
@@ -229,7 +229,7 @@ weight = -0.16
 weight = -0.07
 
 [rewards.dof_vel]
-weight = -2.0e-4
+weight = -2.4e-4
 
 [rewards.base_lateral_vel]
 weight = -0.35
