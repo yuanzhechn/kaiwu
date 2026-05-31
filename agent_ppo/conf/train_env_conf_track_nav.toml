@@ -1,13 +1,12 @@
 # =============================================================================
 # Track Nav Pure RL
-#
-# The policy controls all joint actions directly.  The velocity command is only
-# a locomotion anchor: "walk forward in the head/body direction".  Goal seeking,
+# The policy controls all joint actions directly. The velocity command is only
+# a locomotion anchor: "walk forward in the head/body direction". Goal seeking,
 # wall avoidance, exploration, and maze solving are learned from reward.
 # =============================================================================
 
 [env]
-num_envs = 3072
+num_envs = 1024
 episode_length_s = 120.0
 
 [env_conf]
@@ -21,11 +20,14 @@ difficulty_range = [0.0, 1.0]
 curriculum = false
 max_init_terrain_level = 0
 
+[terrain.standard]
+sub_terrains = ["pyramid_slope", "pyramid_slope_inv", "pyramid_stairs", "pyramid_stairs_inv", "maze"]
+
 [terrain.level_mix]
 enabled = true
-levels = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
-weights = [0.01, 0.015, 0.025, 0.04, 0.06, 0.09, 0.15, 0.19, 0.20, 0.22]
-pool_size = 100
+levels = [0, 1, 3, 4, 5, 6, 7, 8, 9]
+weights = [0.050, 0.060, 0.080, 0.095, 0.115, 0.140, 0.160, 0.150, 0.150]
+pool_size = 200
 
 [terrain.track]
 # Full track: slopes and stairs first, maze only at the final segment.
@@ -52,12 +54,12 @@ pos = [0.0, 0.0, 0.35]
 resampling_time = [2.5, 4.0]
 
 [commands.limit]
-lin_vel_x = [0.0, 1.7]
-lin_vel_y = [-0.0, 0.0]
-ang_vel_z = [-1.2, 1.2]
+lin_vel_x = [0.0, 0.8]
+lin_vel_y = [-0.3, 0.3]
+ang_vel_z = [-1.5, 1.5]
 
 [commands.ranges]
-lin_vel_x = [0.55, 0.80]
+lin_vel_x = [0.8, 0.8]
 lin_vel_y = [0.0, 0.0]
 ang_vel_yaw = [0.0, 0.0]
 
@@ -66,12 +68,16 @@ enabled = false
 
 [rl_navigation]
 phase_command_enabled = true
-pre_maze_lin_vel_x = [1.16, 1.46]
-slope_lin_vel_x = [1.06, 1.36]
-stairs_lin_vel_x = [0.78, 1.02]
-maze_lin_vel_x = [1.20, 1.50]
-phase_maze_goal_dist_gate = 14.0
-phase_command_resample_steps = 120
+pre_maze_lin_vel_x = [0.80, 0.80]
+slope_lin_vel_x = [0.80, 0.80]
+stairs_lin_vel_x = [0.72, 0.72]
+maze_lin_vel_x = [0.72, 0.72]
+fallback_lin_vel_x = [0.74, 0.74]
+suggested_speed_fallback = 0.74
+phase_maze_goal_dist_gate = 8.5
+phase_maze_distance_mode = "longitudinal"
+phase_maze_goal_longitudinal_min = -1.0
+phase_command_resample_steps = 160
 terrain_phase_speed_enabled = true
 terrain_row_start = 3
 terrain_row_end = 13
@@ -83,97 +89,116 @@ terrain_slope_delta_threshold = 0.035
 terrain_stair_delta_threshold = 0.10
 terrain_stair_second_diff_threshold = 0.055
 terrain_slope_sign_consistency_threshold = 0.55
-maze_anticipate_obstacle_threshold = -0.72
-maze_anticipate_temperature = 0.18
-maze_anticipate_front_cols = 8
-maze_anticipate_body_y_start = 3
-maze_anticipate_body_y_end = 13
-maze_anticipate_side_width = 4
-maze_anticipate_wall_start = 0.20
-maze_anticipate_wall_full = 0.72
-maze_anticipate_min_speed_scale = 1.0
-maze_anticipate_yaw_cmd = 0.85
+track_gate_row_start = 3
+track_gate_row_end = 13
+track_gate_col_start = 0
+track_gate_col_end = 8
+track_gate_near_col_end = 3
+track_gate_far_col_width = 4
+track_gate_edge_quantile = 0.85
+track_gate_stair_edge_threshold = 0.105
+track_gate_stair_locality_threshold = 0.34
+track_gate_stair_smoothness_max = 0.52
+track_gate_stair_second_diff_threshold = 0.065
+track_gate_slope_edge_mean_min = 0.006
+track_gate_slope_smoothness_min = 0.55
+track_gate_slope_edge_max = 0.075
+track_gate_wall_edge_threshold = 0.30
+track_gate_wall_lateral_std = 0.28
+track_gate_wall_height_threshold = -1.05
+track_gate_depth_delta_scale = 0.12
+track_gate_difficulty_low = 0.65
+track_gate_difficulty_high = 1.25
 
 # Eval adapter for wide platform command ranges such as:
 # lin_vel_x=[0.0,1.7], lin_vel_y=[-1,1], ang_vel_z=[-1.8,1.8].
 # The maze policy should not chase those random commands; it uses goal + scan
 # for navigation and sees this stable forward command as a gait anchor.
 eval_command_override = true
-eval_command = [1.18, 0.0, 0.0]
+eval_command = [0.8, 0.0, 0.0]
 
 # -----------------------------------------------------------------------------
 # Locomotion preservation: keep enough of the old walking objective so the
 # pretrained model does not forget stable gait while learning navigation.
 # -----------------------------------------------------------------------------
 [rewards.track_lin_vel_xy]
-weight = 2.35
+weight = 1.08
 [rewards.track_lin_vel_xy.params]
-std = 0.32
+std = 0.24
 command_name = "base_velocity"
 
 [rewards.command_speed_advantage]
-weight = 0.78
+weight = 1.15
 [rewards.command_speed_advantage.params]
 command_name = "base_velocity"
 deadband = 0.02
 surplus_scale = 0.28
-lag_scale = 0.30
-max_surplus = 0.34
-max_lag = 0.60
-lag_penalty_scale = 0.85
+lag_scale = 0.45
+max_surplus = 0.65
+max_lag = 0.65
+lag_penalty_scale = 1.0
 min_command = 0.10
 
 [rewards.track_ang_vel_z]
-weight = 0.12
+weight = 0.045
 [rewards.track_ang_vel_z.params]
 std = 0.35
 command_name = "base_velocity"
 
 [rewards.lin_vel_z]
-weight = -0.52
+weight = -0.60
 
 [rewards.ang_vel_xy]
-weight = -0.48
+weight = -0.55
 
 [rewards.joint_acc]
-weight = -6.5e-7
+weight = -4.8e-7
 
 [rewards.energy]
-weight = -3.8e-5
+weight = -6.0e-5
+
+[rewards.energy_score_formula]
+weight = 2.10
 
 [rewards.joint_torques]
-weight = -1.5e-4
+weight = -2.8e-5
 
 [rewards.dof_pos_limits]
 weight = -0.3
 
 [rewards.correct_base_height]
-weight = -0.20
+weight = -0.32
 [rewards.correct_base_height.params]
 target_height = 0.38
 
 [rewards.action_rate]
-weight = -0.022
+weight = -0.016
 
 [rewards.action_smoothness]
-weight = -0.023
+weight = -0.016
 
 [rewards.undesired_contacts]
-weight = -0.3
+weight = -0.62
 [rewards.undesired_contacts.params]
 threshold = 1
 
 [rewards.termination]
-weight = -5.0
+weight = -9.0
 
 [rewards.flat_orientation]
-weight = -1.25
+weight = -1.20
 
 [rewards.pose_score_formula]
-weight = 1.00
+weight = 2.70
+
+[rewards.posture_stability]
+weight = -1.05
 
 [rewards.hip_to_default]
-weight = -0.15
+weight = -0.16
+
+[rewards.front_hip_to_default]
+weight = -0.8
 
 [rewards.joint_position_penalty]
 weight = -0.11
@@ -200,35 +225,35 @@ cmd_threshold = 0.08
 still_speed_threshold = 0.12
 
 [rewards.feet_air_time]
-weight = 0.28
+weight = 0.34
 [rewards.feet_air_time.params]
 command_name = "base_velocity"
 threshold = 0.18
 
 [rewards.feet_slide]
-weight = -0.15
+weight = -0.12
 
 [rewards.feet_stumble]
-weight = -0.10
+weight = -0.07
 
 [rewards.dof_vel]
-weight = -1.25e-3
+weight = -1.5e-4
 
 [rewards.base_lateral_vel]
-weight = -0.42
+weight = -0.35
 
 [rewards.air_time_variance_penalty]
 weight = -0.55
 
 [rewards.feet_clearance]
-weight = 0.18
+weight = 0.16
 [rewards.feet_clearance.params]
 command_name = "base_velocity"
-target_height = 0.095
+target_height = 0.10
 std = 0.06
-terrain_height_scale = 0.85
-max_terrain_extra_height = 0.14
-speed_height_scale = 0.005
+terrain_height_scale = 0.60
+max_terrain_extra_height = 0.10
+speed_height_scale = 0.01
 body_y_start = 5
 body_y_end = 11
 near_x_start = 2
@@ -236,105 +261,32 @@ near_x_end = 10
 delta_quantile = 0.85
 
 [rewards.feet_swing_forward]
-weight = 0.08
+weight = 0.05
 [rewards.feet_swing_forward.params]
 command_name = "base_velocity"
-target_forward = 0.12
+target_forward = 0.11
 std = 0.08
 min_command = 0.10
 
 [rewards.score_guidance]
-weight = 0.35
+weight = 0.30
 [rewards.score_guidance.params]
 command_name = "base_velocity"
 min_command = 0.15
-tracking_std = 0.62
+tracking_std = 0.35
 posture_std = 0.25
-power_scale = 55.0
-posture_weight = 0.35
-
-[rewards.rough_score_guidance]
-weight = 0.50
-[rewards.rough_score_guidance.params]
-command_name = "base_velocity"
-min_command = 0.15
-tracking_std = 0.90
-posture_weight = 0.46
-body_y_start = 4
-body_y_end = 12
-near_x_start = 1
-near_x_end = 10
-delta_quantile = 0.85
-min_delta = 0.025
-full_delta = 0.12
-
-[rewards.rough_pose_score_formula]
-weight = 0.36
-[rewards.rough_pose_score_formula.params]
-command_name = "base_velocity"
-min_command = 0.15
-body_y_start = 4
-body_y_end = 12
-near_x_start = 1
-near_x_end = 10
-delta_quantile = 0.85
-min_delta = 0.025
-full_delta = 0.12
-
-[rewards.rough_ang_vel_xy]
-weight = -0.06
-[rewards.rough_ang_vel_xy.params]
-body_y_start = 4
-body_y_end = 12
-near_x_start = 1
-near_x_end = 10
-delta_quantile = 0.85
-min_delta = 0.025
-full_delta = 0.12
-
-[rewards.rough_roll_pitch_abs]
-weight = -0.19
-[rewards.rough_roll_pitch_abs.params]
-body_y_start = 4
-body_y_end = 12
-near_x_start = 1
-near_x_end = 10
-delta_quantile = 0.85
-min_delta = 0.025
-full_delta = 0.12
-
-[rewards.rough_base_height]
-weight = -0.32
-[rewards.rough_base_height.params]
-target_height = 0.40
-body_y_start = 4
-body_y_end = 12
-near_x_start = 1
-near_x_end = 10
-delta_quantile = 0.85
-min_delta = 0.025
-full_delta = 0.12
-
-[rewards.rough_energy]
-weight = -2.8e-5
-[rewards.rough_energy.params]
-body_y_start = 4
-body_y_end = 12
-near_x_start = 1
-near_x_end = 10
-delta_quantile = 0.85
-min_delta = 0.025
-full_delta = 0.12
+power_scale = 50.0
+posture_weight = 0.30
 
 # -----------------------------------------------------------------------------
 # Pure RL navigation objective.
-# 主目标：完成完整 track；辅助目标：头朝前走、朝目标推进。
-# 墙体相关奖励只在最后 maze 区域且扫描到连续墙时启用，避免把楼梯当墙绕开。
+# track
+# maze
 # -----------------------------------------------------------------------------
 [rewards.forward_heading_velocity]
-weight = 2.05
+weight = 0.72
 [rewards.forward_heading_velocity.params]
-target_speed = 1.35
+target_speed = 0.58
 max_reward = 1.0
 
 [rewards.backward_penalty]
@@ -348,9 +300,9 @@ weight = 1.0
 std = 0.75
 
 [rewards.goal_velocity_projection]
-weight = 5.2
+weight = 2.45
 [rewards.goal_velocity_projection.params]
-max_speed = 1.60
+max_speed = 0.80
 
 [rewards.goal_backtrack_penalty]
 weight = -3.0
@@ -366,17 +318,51 @@ weight = 0.8
 scale = 8.0
 
 [rewards.reach_goal]
-weight = 34.0
+weight = 38.0
 [rewards.reach_goal.params]
 threshold = 0.6
 
 [rewards.task_complete]
-weight = 175.0
+weight = 245.0
 [rewards.task_complete.params]
 threshold = 0.6
 
+[rewards.finish_push]
+weight = 3.0
+[rewards.finish_push.params]
+near_dist = 4.2
+complete_dist = 0.6
+target_speed = 0.36
+yaw_soft_limit = 0.40
+lateral_soft_limit = 0.18
+
+[rewards.finish_wobble_penalty]
+weight = -2.6
+[rewards.finish_wobble_penalty.params]
+near_dist = 4.2
+complete_dist = 0.6
+min_progress = 0.10
+yaw_threshold = 0.45
+lateral_threshold = 0.18
+
+[rewards.finish_retreat_penalty]
+weight = -3.6
+[rewards.finish_retreat_penalty.params]
+near_dist = 4.2
+complete_dist = 0.6
+retreat_deadband = 0.03
+target_speed = 0.25
+
+[rewards.finish_miss_penalty]
+weight = -3.2
+[rewards.finish_miss_penalty.params]
+near_dist = 4.2
+complete_dist = 0.6
+miss_margin = 0.40
+reset_dist = 6.0
+
 [rewards.navigation_time]
-weight = -0.026
+weight = -0.007
 
 [rewards.maze_context_gate]
 weight = 0.0
@@ -386,26 +372,10 @@ obstacle_threshold = -0.80
 temperature = 0.18
 front_cols = 10
 
-[rewards.maze_anticipatory_turn]
-weight = 0.85
-[rewards.maze_anticipatory_turn.params]
-obstacle_threshold = -0.72
-temperature = 0.18
-front_cols = 8
-body_y_start = 3
-body_y_end = 13
-side_width = 4
-wall_start = 0.20
-wall_full = 0.72
-target_yaw_rate = 0.85
-target_forward_speed = 0.95
-maze_goal_dist_gate = 14.0
-maze_gate_obstacle_threshold = -0.80
-
 [rewards.wall_collision]
 weight = -12.0
 [rewards.wall_collision.params]
-obstacle_threshold = -0.75
+obstacle_threshold = -0.80
 front_cols = 3
 body_y_start = 3
 body_y_end = 13
@@ -419,9 +389,9 @@ maze_goal_dist_gate = 14.0
 maze_gate_obstacle_threshold = -0.80
 
 [rewards.wall_stall_penalty]
-weight = -1.2
+weight = -1.8
 [rewards.wall_stall_penalty.params]
-obstacle_threshold = -0.70
+obstacle_threshold = -0.80
 front_cols = 5
 body_y_start = 3
 body_y_end = 13
@@ -433,7 +403,7 @@ maze_goal_dist_gate = 14.0
 maze_gate_obstacle_threshold = -0.80
 
 [rewards.wall_proximity]
-weight = -0.35
+weight = -0.55
 [rewards.wall_proximity.params]
 obstacle_threshold = -0.55
 front_cols = 7
@@ -445,21 +415,21 @@ maze_goal_dist_gate = 14.0
 maze_gate_obstacle_threshold = -0.80
 
 [rewards.open_space]
-weight = 0.05
+weight = 0.08
 [rewards.open_space.params]
 obstacle_threshold = -0.35
-front_cols = 8
+front_cols = 10
 body_y_start = 1
 body_y_end = 15
 maze_goal_dist_gate = 14.0
 maze_gate_obstacle_threshold = -0.80
 
 [rewards.corridor_centering]
-weight = -0.18
+weight = -0.30
 [rewards.corridor_centering.params]
 obstacle_threshold = -0.55
-front_cols = 8
-wall_score_threshold = 0.20
+front_cols = 10
+wall_score_threshold = 0.12
 temperature = 0.18
 center_band_half_width = 1
 maze_goal_dist_gate = 14.0
@@ -473,7 +443,7 @@ memory_size = 96
 goal_heading_std = 1.0
 
 [rewards.stuck_penalty]
-weight = -1.8
+weight = -2.2
 [rewards.stuck_penalty.params]
 min_command = 0.05
-still_speed = 0.12
+still_speed = 0.13
