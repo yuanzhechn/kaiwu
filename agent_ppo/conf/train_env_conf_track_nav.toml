@@ -150,7 +150,7 @@ weight = -6.0e-7
 weight = -1.0e-4
 
 [rewards.energy_score_formula]
-weight = 1.35
+weight = 1.20
 
 [rewards.joint_torques]
 weight = -4.5e-5
@@ -181,7 +181,7 @@ weight = -7.0
 weight = -1.35
 
 [rewards.pose_score_formula]
-weight = 1.90
+weight = 1.75
 
 [rewards.posture_stability]
 weight = -1.15
@@ -261,7 +261,7 @@ std = 0.08
 min_command = 0.10
 
 [rewards.score_guidance]
-weight = 0.10
+weight = 0.0
 [rewards.score_guidance.params]
 command_name = "base_velocity"
 min_command = 0.15
@@ -287,7 +287,7 @@ weight = -2.0
 deadband = 0.03
 
 [rewards.goal_heading_alignment]
-weight = 0.65
+weight = 0.55
 [rewards.goal_heading_alignment.params]
 std = 0.75
 
@@ -302,25 +302,25 @@ weight = -2.4
 deadband = 0.02
 
 [rewards.approach_goal]
-weight = 11.2
+weight = 12.0
 
 [rewards.goal_distance]
-weight = 0.25
+weight = 0.15
 [rewards.goal_distance.params]
 scale = 8.0
 
 [rewards.reach_goal]
-weight = 45.0
+weight = 50.0
 [rewards.reach_goal.params]
 threshold = 0.6
 
 [rewards.task_complete]
-weight = 280.0
+weight = 320.0
 [rewards.task_complete.params]
 threshold = 0.6
 
 [rewards.hard_terrain_score_balance]
-weight = 0.20
+weight = 0.0
 [rewards.hard_terrain_score_balance.params]
 gate_threshold = 0.35
 min_command = 0.20
@@ -382,7 +382,7 @@ maze_goal_dist_gate = 20.0
 maze_gate_obstacle_threshold = -0.70
 
 [rewards.wall_stall_penalty]
-weight = -2.0
+weight = -2.2
 [rewards.wall_stall_penalty.params]
 obstacle_threshold = -0.70
 front_cols = 7
@@ -396,7 +396,7 @@ maze_goal_dist_gate = 20.0
 maze_gate_obstacle_threshold = -0.70
 
 [rewards.wall_proximity]
-weight = -0.28
+weight = -0.20
 [rewards.wall_proximity.params]
 obstacle_threshold = -0.55
 front_cols = 10
@@ -418,7 +418,7 @@ maze_goal_dist_gate = 20.0
 maze_gate_obstacle_threshold = -0.70
 
 [rewards.corridor_centering]
-weight = -0.12
+weight = -0.06
 [rewards.corridor_centering.params]
 obstacle_threshold = -0.55
 front_cols = 10
@@ -436,7 +436,7 @@ memory_size = 96
 goal_heading_std = 1.0
 
 [rewards.stuck_penalty]
-weight = -2.4
+weight = -2.8
 [rewards.stuck_penalty.params]
 min_command = 0.05
 still_speed = 0.13
