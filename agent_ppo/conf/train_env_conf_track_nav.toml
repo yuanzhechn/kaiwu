@@ -68,12 +68,12 @@ enabled = false
 
 [rl_navigation]
 phase_command_enabled = true
-pre_maze_lin_vel_x = [0.80, 0.80]
-slope_lin_vel_x = [0.80, 0.80]
-stairs_lin_vel_x = [0.72, 0.72]
-maze_lin_vel_x = [0.72, 0.72]
-fallback_lin_vel_x = [0.74, 0.74]
-suggested_speed_fallback = 0.74
+pre_maze_lin_vel_x = [0.76, 0.76]
+slope_lin_vel_x = [0.74, 0.74]
+stairs_lin_vel_x = [0.62, 0.62]
+maze_lin_vel_x = [0.62, 0.62]
+fallback_lin_vel_x = [0.66, 0.66]
+suggested_speed_fallback = 0.66
 phase_maze_goal_dist_gate = 8.5
 phase_maze_distance_mode = "longitudinal"
 phase_maze_goal_longitudinal_min = -1.0
@@ -96,19 +96,19 @@ track_gate_col_end = 8
 track_gate_near_col_end = 3
 track_gate_far_col_width = 4
 track_gate_edge_quantile = 0.85
-track_gate_stair_edge_threshold = 0.105
-track_gate_stair_locality_threshold = 0.34
-track_gate_stair_smoothness_max = 0.52
-track_gate_stair_second_diff_threshold = 0.065
+track_gate_stair_edge_threshold = 0.085
+track_gate_stair_locality_threshold = 0.28
+track_gate_stair_smoothness_max = 0.58
+track_gate_stair_second_diff_threshold = 0.050
 track_gate_slope_edge_mean_min = 0.006
 track_gate_slope_smoothness_min = 0.55
 track_gate_slope_edge_max = 0.075
 track_gate_wall_edge_threshold = 0.30
-track_gate_wall_lateral_std = 0.28
+track_gate_wall_lateral_std = 0.22
 track_gate_wall_height_threshold = -1.05
 track_gate_depth_delta_scale = 0.12
 track_gate_difficulty_low = 0.65
-track_gate_difficulty_high = 1.25
+track_gate_difficulty_high = 1.10
 
 # Eval adapter for wide platform command ranges such as:
 # lin_vel_x=[0.0,1.7], lin_vel_y=[-1,1], ang_vel_z=[-1.8,1.8].
@@ -128,14 +128,14 @@ std = 0.24
 command_name = "base_velocity"
 
 [rewards.command_speed_advantage]
-weight = 1.15
+weight = 0.85
 [rewards.command_speed_advantage.params]
 command_name = "base_velocity"
 deadband = 0.02
 surplus_scale = 0.28
-lag_scale = 0.45
-max_surplus = 0.65
-max_lag = 0.65
+lag_scale = 0.30
+max_surplus = 0.50
+max_lag = 0.55
 lag_penalty_scale = 1.0
 min_command = 0.10
 
