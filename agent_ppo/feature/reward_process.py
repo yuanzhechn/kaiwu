@@ -777,6 +777,157 @@ class RewardProcess(RewardProcessBase):
         severity = torch.maximum(edge_score, torch.maximum(second_score, depth_score))
         return severity, edge_strength, second_diff, depth_delta
 
+    def _hard_terrain_gate(
+        self,
+        gate_threshold: float = 0.25,
+        min_command: float = 0.20,
+        row_start: int = 3,
+        row_end: int = 13,
+        front_cols: int = 8,
+        edge_quantile: float = 0.88,
+        edge_start: float = 0.10,
+        edge_full: float = 0.22,
+        second_start: float = 0.055,
+        second_full: float = 0.12,
+        depth_start: float = 0.08,
+        depth_full: float = 0.20,
+        near_cols: int = 3,
+        far_cols: int = 4,
+    ):
+        """Reward gate for steep slopes/stairs, excluding standing still."""
+        step_counter = getattr(self.env, "common_step_counter", None)
+        if step_counter is not None:
+            try:
+                step_key = int(step_counter.item() if hasattr(step_counter, "item") else step_counter)
+                param_key = (
+                    round(float(gate_threshold), 4),
+                    round(float(min_command), 4),
+                    int(row_start),
+                    int(row_end),
+                    int(front_cols),
+                    round(float(edge_quantile), 4),
+                    round(float(edge_start), 4),
+                    round(float(edge_full), 4),
+                    round(float(second_start), 4),
+                    round(float(second_full), 4),
+                    round(float(depth_start), 4),
+                    round(float(depth_full), 4),
+                    int(near_cols),
+                    int(far_cols),
+                )
+                cache = getattr(self.env, "_hard_terrain_gate_cache", None)
+                if cache is not None and cache.get("key") == (step_key, param_key):
+                    return cache["value"]
+            except Exception:
+                step_key = None
+                param_key = None
+        else:
+            step_key = None
+            param_key = None
+
+        severity, edge_strength, second_diff, depth_delta = self._hard_terrain_severity(
+            row_start=row_start,
+            row_end=row_end,
+            front_cols=front_cols,
+            edge_quantile=edge_quantile,
+            edge_start=edge_start,
+            edge_full=edge_full,
+            second_start=second_start,
+            second_full=second_full,
+            depth_start=depth_start,
+            depth_full=depth_full,
+            near_cols=near_cols,
+            far_cols=far_cols,
+        )
+        gate = torch.clamp((severity - gate_threshold) / max(1.0 - gate_threshold, 1e-6), 0.0, 1.0)
+        command = self._tracking_command("base_velocity")
+        moving = (torch.linalg.norm(command[:, :2], dim=1) > min_command).float()
+        value = (gate * moving, severity, edge_strength, second_diff, depth_delta)
+        if step_key is not None and param_key is not None:
+            self.env._hard_terrain_gate_cache = {"key": (step_key, param_key), "value": value}
+        return value
+
+    def _hard_terrain_pose_terms(self, **gate_kwargs):
+        gate, _, _, _, _ = self._hard_terrain_gate(**gate_kwargs)
+        asset = self._get_robot_asset()
+        roll, pitch = self._quat_to_roll_pitch(asset.data.root_quat_w)
+        roll_abs = torch.nan_to_num(torch.abs(roll), nan=0.0, posinf=0.0, neginf=0.0)
+        pitch_abs = torch.nan_to_num(torch.abs(pitch), nan=0.0, posinf=0.0, neginf=0.0)
+        pose_dev = roll_abs + pitch_abs
+        pose_score = torch.exp(-5.0 * pose_dev)
+        return gate, roll_abs, pitch_abs, pose_dev, pose_score
+
+    def _reward_hard_terrain_gate(self, **gate_kwargs):
+        """Monitor-only reward gate for steep slopes/stairs."""
+        gate, _, _, _, _ = self._hard_terrain_gate(**gate_kwargs)
+        return gate
+
+    def _reward_hard_terrain_pose_score(self, **gate_kwargs):
+        """Official pose score, but only where steep terrain is detected."""
+        gate, _, _, _, pose_score = self._hard_terrain_pose_terms(**gate_kwargs)
+        return gate * pose_score
+
+    def _reward_hard_terrain_pose_dev(self, **gate_kwargs):
+        """Direct hard-terrain roll+pitch penalty matching the official pose scorer."""
+        gate, _, _, pose_dev, _ = self._hard_terrain_pose_terms(**gate_kwargs)
+        return gate * pose_dev
+
+    def _reward_hard_terrain_roll_abs(self, **gate_kwargs):
+        gate, roll_abs, _, _, _ = self._hard_terrain_pose_terms(**gate_kwargs)
+        return gate * roll_abs
+
+    def _reward_hard_terrain_pitch_abs(self, **gate_kwargs):
+        gate, _, pitch_abs, _, _ = self._hard_terrain_pose_terms(**gate_kwargs)
+        return gate * pitch_abs
+
+    def _reward_hard_terrain_posture_rate(self, **gate_kwargs):
+        """Hard-terrain roll/pitch jitter penalty."""
+        gate, _, _, _, _ = self._hard_terrain_gate(**gate_kwargs)
+        asset = self._get_robot_asset()
+        roll, pitch = self._quat_to_roll_pitch(asset.data.root_quat_w)
+
+        if not hasattr(self.env, "_hard_prev_roll") or self.env._hard_prev_roll.shape != roll.shape:
+            self.env._hard_prev_roll = roll.clone()
+            self.env._hard_prev_pitch = pitch.clone()
+
+        roll_rate = torch.abs(roll - self.env._hard_prev_roll)
+        pitch_rate = torch.abs(pitch - self.env._hard_prev_pitch)
+        roll_rate = torch.nan_to_num(roll_rate, nan=0.0, posinf=0.0, neginf=0.0)
+        pitch_rate = torch.nan_to_num(pitch_rate, nan=0.0, posinf=0.0, neginf=0.0)
+
+        try:
+            done = self.env.termination_manager.terminated | self.env.termination_manager.time_outs
+            if done.any():
+                roll_rate[done] = 0.0
+                pitch_rate[done] = 0.0
+        except Exception:
+            pass
+
+        self.env._hard_prev_roll = roll.clone()
+        self.env._hard_prev_pitch = pitch.clone()
+        return gate * (roll_rate + pitch_rate)
+
+    def _reward_hard_terrain_energy(self, **gate_kwargs):
+        """Joint power on steep slopes/stairs; use with a negative weight."""
+        gate, _, _, _, _ = self._hard_terrain_gate(**gate_kwargs)
+        asset = self._get_robot_asset()
+        power = torch.sum(torch.abs(asset.data.applied_torque * asset.data.joint_vel), dim=1)
+        return gate * power
+
+    def _reward_hard_terrain_energy_score(self, **gate_kwargs):
+        """Official energy score on steep slopes/stairs."""
+        gate, _, _, _, _ = self._hard_terrain_gate(**gate_kwargs)
+        asset = self._get_robot_asset()
+        power = torch.sum(torch.abs(asset.data.applied_torque * asset.data.joint_vel), dim=1)
+        return gate * torch.exp(-0.01 * power)
+
+    def _reward_hard_terrain_power_cap(self, power_threshold: float = 55.0, **gate_kwargs):
+        """Extra penalty for brute-force high power on steep slopes/stairs."""
+        gate, _, _, _, _ = self._hard_terrain_gate(**gate_kwargs)
+        asset = self._get_robot_asset()
+        power = torch.sum(torch.abs(asset.data.applied_torque * asset.data.joint_vel), dim=1)
+        return gate * torch.clamp(power - power_threshold, min=0.0)
+
     def _reward_hard_terrain_score_balance(
         self,
         gate_threshold: float = 0.25,
