@@ -1033,7 +1033,7 @@ def _sample_uniform_range_values(range_values, shape, device, dtype):
 
 
 def _infer_maze_phase_mask_from_obs(obs, usr_conf):
-    """Infer the maze-phase boolean mask from goal features in policy obs.
+    """Infer the maze-phase boolean mask from goal-distance features in policy obs.
 
     Track navigation appends goal features at obs[301:304]:
       local goal x/y normalized by 10m, and goal distance normalized by 20m.
@@ -1074,133 +1074,8 @@ def _reshape_height_scan_from_obs(obs, usr_conf):
     return obs[:, scan_start:scan_start + scan_size].view(obs.shape[0], side, side)
 
 
-def _analyze_track_scan_gate_from_obs(obs, usr_conf):
-    """Compact terrain scan analysis used for phase-speed scheduling.
-
-    The reference project uses a richer gate stack.  Here we keep the winwin
-    workflow shape and fold in the same core signals: sharp local edges for
-    stairs, smooth signed height change for slopes, and an invalid/wall-like
-    bucket that falls back to conservative speed instead of racing into noise.
-    """
-    grid = _reshape_height_scan_from_obs(obs, usr_conf)
-    if grid is None:
-        return None
-
-    rl_nav_conf = usr_conf.get("rl_navigation", {})
-    row_start = max(int(rl_nav_conf.get("track_gate_row_start", rl_nav_conf.get("terrain_row_start", 3))), 0)
-    row_end = min(int(rl_nav_conf.get("track_gate_row_end", rl_nav_conf.get("terrain_row_end", 13))), grid.shape[1])
-    col_start = max(int(rl_nav_conf.get("track_gate_col_start", 0)), 0)
-    col_end = min(
-        int(rl_nav_conf.get("track_gate_col_end", rl_nav_conf.get("terrain_front_cols", 8))),
-        grid.shape[2],
-    )
-    if row_end <= row_start or col_end - col_start <= 1:
-        return None
-
-    sector = grid[:, row_start:row_end, col_start:col_end]
-    sector = torch.nan_to_num(sector, nan=0.0, posinf=0.0, neginf=0.0)
-    if sector.shape[1] == 0 or sector.shape[2] <= 1:
-        return None
-
-    dx = sector[:, :, 1:] - sector[:, :, :-1]
-    abs_dx = dx.abs()
-    if abs_dx.numel() == 0:
-        return None
-
-    if sector.shape[1] > 1:
-        dy = sector[:, 1:, :] - sector[:, :-1, :]
-        abs_dy = dy.abs()
-        edge_values = torch.cat((abs_dx.flatten(1), abs_dy.flatten(1)), dim=1)
-    else:
-        dy = None
-        abs_dy = None
-        edge_values = abs_dx.flatten(1)
-
-    q = float(rl_nav_conf.get("track_gate_edge_quantile", rl_nav_conf.get("terrain_step_quantile", 0.85)))
-    q = min(max(q, 0.0), 1.0)
-    edge_sharpness = torch.quantile(edge_values, q, dim=1)
-    edge_mean = edge_values.mean(dim=1)
-    smoothness = edge_mean / (edge_sharpness + 1e-6)
-    locality = torch.clamp(1.0 - smoothness, min=0.0, max=1.0)
-
-    signed_dx = dx.mean(dim=(1, 2))
-    sign_consistency = signed_dx.abs() / (abs_dx.mean(dim=(1, 2)) + 1e-6)
-    if dx.shape[2] > 1:
-        second_diff = (dx[:, :, 1:] - dx[:, :, :-1]).abs().mean(dim=(1, 2))
-    else:
-        second_diff = torch.zeros(obs.shape[0], device=obs.device, dtype=obs.dtype)
-
-    near_end = min(
-        max(int(rl_nav_conf.get("track_gate_near_col_end", 3)), 1),
-        sector.shape[2],
-    )
-    far_width = min(
-        max(int(rl_nav_conf.get("track_gate_far_col_width", 4)), 1),
-        sector.shape[2],
-    )
-    near_mean = sector[:, :, :near_end].mean(dim=(1, 2))
-    far_mean = sector[:, :, -far_width:].mean(dim=(1, 2))
-    depth_delta = (far_mean - near_mean).abs()
-    lateral_std = sector.std(dim=1, unbiased=False).mean(dim=1)
-
-    wall_height_threshold = float(
-        rl_nav_conf.get("track_gate_wall_height_threshold", rl_nav_conf.get("terrain_wall_height_threshold", -1.05))
-    )
-    wall_edge_threshold = float(rl_nav_conf.get("track_gate_wall_edge_threshold", 0.30))
-    invalid_like = (sector.amin(dim=(1, 2)) < wall_height_threshold) | (
-        (edge_sharpness > wall_edge_threshold) & (lateral_std > float(rl_nav_conf.get("track_gate_wall_lateral_std", 0.22)))
-    )
-
-    stair_like = (
-        (edge_sharpness > float(rl_nav_conf.get("track_gate_stair_edge_threshold", 0.085)))
-        & (locality > float(rl_nav_conf.get("track_gate_stair_locality_threshold", 0.28)))
-        & (smoothness < float(rl_nav_conf.get("track_gate_stair_smoothness_max", 0.58)))
-    ) | (second_diff > float(rl_nav_conf.get("track_gate_stair_second_diff_threshold", 0.050)))
-
-    slope_like = (
-        ~stair_like
-        & (edge_mean > float(rl_nav_conf.get("track_gate_slope_edge_mean_min", 0.006)))
-        & (smoothness > float(rl_nav_conf.get("track_gate_slope_smoothness_min", 0.55)))
-        & (edge_sharpness < float(rl_nav_conf.get("track_gate_slope_edge_max", 0.075)))
-        & (sign_consistency > float(rl_nav_conf.get("track_gate_direction_margin", 0.18)))
-    )
-
-    terrain_id = torch.zeros(obs.shape[0], dtype=torch.long, device=obs.device)
-    terrain_id = torch.where(slope_like, torch.ones_like(terrain_id), terrain_id)
-    terrain_id = torch.where(stair_like, torch.full_like(terrain_id, 2), terrain_id)
-    terrain_id = torch.where(invalid_like, torch.full_like(terrain_id, 3), terrain_id)
-
-    difficulty_signal = torch.maximum(
-        edge_sharpness / max(float(rl_nav_conf.get("track_gate_stair_edge_threshold", 0.085)), 1e-6),
-        depth_delta / max(float(rl_nav_conf.get("track_gate_depth_delta_scale", 0.12)), 1e-6),
-    )
-    difficulty_signal = torch.clamp(difficulty_signal, min=0.0, max=2.0)
-    low_gate = difficulty_signal < float(rl_nav_conf.get("track_gate_difficulty_low", 0.65))
-    high_gate = difficulty_signal > float(rl_nav_conf.get("track_gate_difficulty_high", 1.10))
-
-    return {
-        "terrain_id": terrain_id,
-        "available": (~invalid_like).float(),
-        "invalid": invalid_like.float(),
-        "edge_sharpness": edge_sharpness,
-        "edge_mean": edge_mean,
-        "depth_delta": depth_delta,
-        "smoothness": smoothness,
-        "locality": locality,
-        "second_diff": second_diff,
-        "sign_consistency": sign_consistency,
-        "difficulty_signal": difficulty_signal,
-        "difficulty_low": low_gate.float(),
-        "difficulty_high": high_gate.float(),
-    }
-
-
 def _infer_pre_maze_terrain_type_from_obs(obs, usr_conf):
     """Classify non-maze terrain into flat, slope, or stairs from the height scan."""
-    gate = _analyze_track_scan_gate_from_obs(obs, usr_conf)
-    if gate is not None:
-        return gate["terrain_id"]
-
     grid = _reshape_height_scan_from_obs(obs, usr_conf)
     if grid is None:
         return None
@@ -1250,6 +1125,61 @@ def _infer_pre_maze_terrain_type_from_obs(obs, usr_conf):
     return terrain_id
 
 
+def _infer_hard_terrain_severity_from_obs(obs, usr_conf):
+    """Estimate how risky the upcoming terrain is from local height-scan edges.
+
+    This is intentionally continuous instead of a hard terrain label.  It lets
+    easy slopes/stairs keep the fast 0.8 m/s anchor while high stair edges get a
+    small stability-oriented speed trim.
+    """
+    grid = _reshape_height_scan_from_obs(obs, usr_conf)
+    if grid is None:
+        return None
+
+    rl_nav_conf = usr_conf.get("rl_navigation", {})
+    row_start = max(int(rl_nav_conf.get("hard_terrain_row_start", rl_nav_conf.get("terrain_row_start", 3))), 0)
+    row_end = min(int(rl_nav_conf.get("hard_terrain_row_end", rl_nav_conf.get("terrain_row_end", 13))), grid.shape[1])
+    front_cols = min(int(rl_nav_conf.get("hard_terrain_front_cols", rl_nav_conf.get("terrain_front_cols", 8))), grid.shape[2])
+    if row_end <= row_start or front_cols <= 2:
+        return None
+
+    sector = torch.nan_to_num(grid[:, row_start:row_end, :front_cols], nan=0.0, posinf=0.0, neginf=0.0)
+    if sector.shape[1] == 0 or sector.shape[2] <= 2:
+        return None
+
+    dx = sector[:, :, 1:] - sector[:, :, :-1]
+    abs_dx = dx.abs()
+    if abs_dx.numel() == 0:
+        return None
+
+    edge_q = min(max(float(rl_nav_conf.get("hard_terrain_edge_quantile", 0.88)), 0.0), 1.0)
+    edge_strength = torch.quantile(abs_dx.flatten(1), edge_q, dim=1)
+    if dx.shape[2] > 1:
+        second_diff = (dx[:, :, 1:] - dx[:, :, :-1]).abs().mean(dim=(1, 2))
+    else:
+        second_diff = torch.zeros(obs.shape[0], device=obs.device, dtype=obs.dtype)
+
+    near_cols = max(1, min(int(rl_nav_conf.get("hard_terrain_near_cols", 3)), sector.shape[2]))
+    far_cols = max(1, min(int(rl_nav_conf.get("hard_terrain_far_cols", 4)), sector.shape[2]))
+    depth_delta = (sector[:, :, -far_cols:].mean(dim=(1, 2)) - sector[:, :, :near_cols].mean(dim=(1, 2))).abs()
+
+    def _ramp(value, start_key, full_key, default_start, default_full):
+        start = float(rl_nav_conf.get(start_key, default_start))
+        full = max(float(rl_nav_conf.get(full_key, default_full)), start + 1e-6)
+        return torch.clamp((value - start) / (full - start), 0.0, 1.0)
+
+    edge_score = _ramp(edge_strength, "hard_terrain_edge_start", "hard_terrain_edge_full", 0.10, 0.22)
+    second_score = _ramp(second_diff, "hard_terrain_second_start", "hard_terrain_second_full", 0.055, 0.12)
+    depth_score = _ramp(depth_delta, "hard_terrain_depth_start", "hard_terrain_depth_full", 0.08, 0.20)
+    severity = torch.maximum(edge_score, torch.maximum(second_score, depth_score))
+    return {
+        "severity": severity,
+        "edge_strength": edge_strength,
+        "second_diff": second_diff,
+        "depth_delta": depth_delta,
+    }
+
+
 def _build_phase_command_fallback(obs, maze_phase, usr_conf, dtype):
     rl_nav_conf = usr_conf.get("rl_navigation", {})
     pre_range = rl_nav_conf.get("pre_maze_lin_vel_x", [0.75, 1.0])
@@ -1275,11 +1205,6 @@ def _build_phase_command_fallback(obs, maze_phase, usr_conf, dtype):
             pre_command = torch.where(
                 terrain_id == 2,
                 torch.full_like(pre_command, stairs_vx),
-                pre_command,
-            )
-            pre_command = torch.where(
-                terrain_id == 3,
-                torch.full_like(pre_command, fallback_vx),
                 pre_command,
             )
     command[:, 0] = torch.where(maze_phase, torch.full_like(command[:, 0], maze_vx), pre_command)
@@ -1351,11 +1276,16 @@ def _apply_phase_conditioned_command(
         [float(rl_nav_conf.get("suggested_speed_fallback", 0.68))] * 2,
     )
     terrain_phase_speed_enabled = bool(rl_nav_conf.get("terrain_phase_speed_enabled", False))
-    gate = _analyze_track_scan_gate_from_obs(obs, usr_conf)
-    if gate is not None:
-        terrain_id = gate["terrain_id"]
-    else:
+    hard_terrain_speed_enabled = bool(rl_nav_conf.get("hard_terrain_speed_enabled", False))
+    terrain_id = _infer_pre_maze_terrain_type_from_obs(obs, usr_conf)
+    if terrain_id is None:
         terrain_id = torch.zeros(obs.shape[0], dtype=torch.long, device=obs.device)
+    hard_terrain = _infer_hard_terrain_severity_from_obs(obs, usr_conf)
+    hard_severity = (
+        hard_terrain["severity"]
+        if hard_terrain is not None
+        else torch.zeros(obs.shape[0], device=obs.device, dtype=obs.dtype)
+    )
 
     command = state["command"]
     if update_state:
@@ -1369,13 +1299,17 @@ def _apply_phase_conditioned_command(
             sampled_slope = _sample_uniform_range_values(slope_range, (obs.shape[0],), obs.device, obs.dtype)
             sampled_stairs = _sample_uniform_range_values(stairs_range, (obs.shape[0],), obs.device, obs.dtype)
             sampled_maze = _sample_uniform_range_values(maze_range, (obs.shape[0],), obs.device, obs.dtype)
-            sampled_fallback = _sample_uniform_range_values(fallback_range, (obs.shape[0],), obs.device, obs.dtype)
             sampled_non_maze = sampled_pre
             if terrain_phase_speed_enabled:
                 sampled_non_maze = torch.where(terrain_id == 1, sampled_slope, sampled_non_maze)
                 sampled_non_maze = torch.where(terrain_id == 2, sampled_stairs, sampled_non_maze)
-                sampled_non_maze = torch.where(terrain_id == 3, sampled_fallback, sampled_non_maze)
             sampled_vx = torch.where(maze_phase, sampled_maze, sampled_non_maze)
+            if hard_terrain_speed_enabled:
+                drop = float(rl_nav_conf.get("hard_terrain_speed_drop", 0.06))
+                min_vx = float(rl_nav_conf.get("hard_terrain_speed_min", 0.74))
+                hard_gate = (~maze_phase) & (hard_severity > float(rl_nav_conf.get("hard_terrain_speed_gate", 0.25)))
+                hard_vx = torch.clamp(sampled_vx - drop * hard_severity, min=min_vx)
+                sampled_vx = torch.where(hard_gate, hard_vx, sampled_vx)
             command = command.clone()
             command[needs_sample, 0] = sampled_vx[needs_sample]
             command[needs_sample, 1] = 0.0
@@ -1414,23 +1348,15 @@ def _apply_phase_conditioned_command(
         "rl_phase_flat_ratio": ((terrain_id == 0) & (~maze_phase)).float().detach(),
         "rl_phase_slope_ratio": (terrain_id == 1).float().detach(),
         "rl_phase_stairs_ratio": (terrain_id == 2).float().detach(),
-        "rl_phase_invalid_ratio": (terrain_id == 3).float().detach(),
+        "rl_hard_terrain_severity": hard_severity.detach(),
+        "rl_hard_terrain_ratio": (hard_severity > float(rl_nav_conf.get("hard_terrain_speed_gate", 0.25))).float().detach(),
     }
-    if gate is not None:
+    if hard_terrain is not None:
         stats.update(
             {
-                "rl_gate_available_ratio": gate["available"].detach(),
-                "rl_gate_invalid_ratio": gate["invalid"].detach(),
-                "rl_gate_edge_sharpness": gate["edge_sharpness"].detach(),
-                "rl_gate_edge_mean": gate["edge_mean"].detach(),
-                "rl_gate_depth_delta": gate["depth_delta"].detach(),
-                "rl_gate_smoothness": gate["smoothness"].detach(),
-                "rl_gate_locality": gate["locality"].detach(),
-                "rl_gate_second_diff": gate["second_diff"].detach(),
-                "rl_gate_sign_consistency": gate["sign_consistency"].detach(),
-                "rl_gate_difficulty_signal": gate["difficulty_signal"].detach(),
-                "rl_gate_low_ratio": gate["difficulty_low"].detach(),
-                "rl_gate_high_ratio": gate["difficulty_high"].detach(),
+                "rl_hard_terrain_edge": hard_terrain["edge_strength"].detach(),
+                "rl_hard_terrain_second": hard_terrain["second_diff"].detach(),
+                "rl_hard_terrain_depth": hard_terrain["depth_delta"].detach(),
             }
         )
     return obs, critic_obs, stats

@@ -94,19 +94,9 @@ def _infer_pre_maze_terrain_class(observation_tensor, rl_navigation_conf):
     if abs_lateral_deltas.numel() == 0:
         return None
 
-    edge_values = abs_lateral_deltas.flatten(1)
-    if front_sector.shape[1] > 1:
-        vertical_deltas = (front_sector[:, 1:, :] - front_sector[:, :-1, :]).abs()
-        edge_values = torch.cat((edge_values, vertical_deltas.flatten(1)), dim=1)
-
-    terrain_quantile = float(
-        rl_navigation_conf.get("track_gate_edge_quantile", rl_navigation_conf.get("terrain_step_quantile", 0.85))
-    )
+    terrain_quantile = float(rl_navigation_conf.get("terrain_step_quantile", 0.85))
     terrain_quantile = min(max(terrain_quantile, 0.0), 1.0)
-    step_strength = torch.quantile(edge_values, terrain_quantile, dim=1)
-    edge_mean = edge_values.mean(dim=1)
-    smoothness = edge_mean / (step_strength + 1e-6)
-    locality = torch.clamp(1.0 - smoothness, min=0.0, max=1.0)
+    step_strength = torch.quantile(abs_lateral_deltas.flatten(1), terrain_quantile, dim=1)
     sign_consistency = lateral_deltas.mean(dim=(1, 2)).abs() / (
         abs_lateral_deltas.mean(dim=(1, 2)) + 1e-6
     )
@@ -127,29 +117,19 @@ def _infer_pre_maze_terrain_class(observation_tensor, rl_navigation_conf):
     is_not_wall = front_sector.amin(dim=(1, 2)) > float(
         rl_navigation_conf.get("terrain_wall_height_threshold", -1.05)
     )
-    looks_like_wall = ~is_not_wall | (
-        (step_strength > float(rl_navigation_conf.get("track_gate_wall_edge_threshold", 0.30)))
-        & (lateral_std > float(rl_navigation_conf.get("track_gate_wall_lateral_std", 0.22)))
-    )
-    looks_like_terrain = is_uniform_surface & ~looks_like_wall & (
+    looks_like_terrain = is_uniform_surface & is_not_wall & (
         step_strength > float(rl_navigation_conf.get("terrain_slope_delta_threshold", 0.035))
     )
     looks_like_stairs = looks_like_terrain & (
-        (
-            (step_strength > float(rl_navigation_conf.get("track_gate_stair_edge_threshold", rl_navigation_conf.get("terrain_stair_delta_threshold", 0.10))))
-            & (locality > float(rl_navigation_conf.get("track_gate_stair_locality_threshold", 0.28)))
-            & (smoothness < float(rl_navigation_conf.get("track_gate_stair_smoothness_max", 0.58)))
-        )
+        (step_strength > float(rl_navigation_conf.get("terrain_stair_delta_threshold", 0.10)))
         | (
             second_difference
-            > float(rl_navigation_conf.get("track_gate_stair_second_diff_threshold", rl_navigation_conf.get("terrain_stair_second_diff_threshold", 0.055)))
+            > float(rl_navigation_conf.get("terrain_stair_second_diff_threshold", 0.055))
         )
     )
     looks_like_slope = looks_like_terrain & ~looks_like_stairs & (
         sign_consistency
         > float(rl_navigation_conf.get("terrain_slope_sign_consistency_threshold", 0.55))
-    ) & (
-        smoothness > float(rl_navigation_conf.get("track_gate_slope_smoothness_min", 0.55))
     )
 
     terrain_id = torch.zeros(
@@ -159,12 +139,62 @@ def _infer_pre_maze_terrain_class(observation_tensor, rl_navigation_conf):
     )
     terrain_id = torch.where(looks_like_slope, torch.ones_like(terrain_id), terrain_id)
     terrain_id = torch.where(looks_like_stairs, torch.full_like(terrain_id, 2), terrain_id)
-    terrain_id = torch.where(looks_like_wall, torch.full_like(terrain_id, 3), terrain_id)
     return terrain_id
 
 
+def _infer_hard_terrain_severity(observation_tensor, rl_navigation_conf):
+    """Continuous high-risk terrain cue used to keep eval command aligned with training."""
+
+    height_grid = _reshape_height_scan_grid(
+        observation_tensor,
+        scan_start=int(rl_navigation_conf.get("scan_start", 45)),
+        scan_size=int(rl_navigation_conf.get("scan_size", 256)),
+    )
+    if height_grid is None:
+        return None
+
+    row_start = max(int(rl_navigation_conf.get("hard_terrain_row_start", rl_navigation_conf.get("terrain_row_start", 3))), 0)
+    row_end = min(int(rl_navigation_conf.get("hard_terrain_row_end", rl_navigation_conf.get("terrain_row_end", 13))), height_grid.shape[1])
+    front_cols = min(int(rl_navigation_conf.get("hard_terrain_front_cols", rl_navigation_conf.get("terrain_front_cols", 8))), height_grid.shape[2])
+    if row_end <= row_start or front_cols <= 2:
+        return None
+
+    sector = torch.nan_to_num(height_grid[:, row_start:row_end, :front_cols], nan=0.0, posinf=0.0, neginf=0.0)
+    lateral_deltas = sector[:, :, 1:] - sector[:, :, :-1]
+    abs_lateral_deltas = lateral_deltas.abs()
+    if abs_lateral_deltas.numel() == 0:
+        return None
+
+    q = min(max(float(rl_navigation_conf.get("hard_terrain_edge_quantile", 0.88)), 0.0), 1.0)
+    edge_strength = torch.quantile(abs_lateral_deltas.flatten(1), q, dim=1)
+    if lateral_deltas.shape[2] > 1:
+        second_difference = (
+            lateral_deltas[:, :, 1:] - lateral_deltas[:, :, :-1]
+        ).abs().mean(dim=(1, 2))
+    else:
+        second_difference = torch.zeros(
+            observation_tensor.shape[0],
+            device=observation_tensor.device,
+            dtype=observation_tensor.dtype,
+        )
+
+    near_cols = max(1, min(int(rl_navigation_conf.get("hard_terrain_near_cols", 3)), sector.shape[2]))
+    far_cols = max(1, min(int(rl_navigation_conf.get("hard_terrain_far_cols", 4)), sector.shape[2]))
+    depth_delta = (sector[:, :, -far_cols:].mean(dim=(1, 2)) - sector[:, :, :near_cols].mean(dim=(1, 2))).abs()
+
+    def _ramp(value, start_key, full_key, default_start, default_full):
+        start = float(rl_navigation_conf.get(start_key, default_start))
+        full = max(float(rl_navigation_conf.get(full_key, default_full)), start + 1e-6)
+        return torch.clamp((value - start) / (full - start), 0.0, 1.0)
+
+    edge_score = _ramp(edge_strength, "hard_terrain_edge_start", "hard_terrain_edge_full", 0.10, 0.22)
+    second_score = _ramp(second_difference, "hard_terrain_second_start", "hard_terrain_second_full", 0.055, 0.12)
+    depth_score = _ramp(depth_delta, "hard_terrain_depth_start", "hard_terrain_depth_full", 0.08, 0.20)
+    return torch.maximum(edge_score, torch.maximum(second_score, depth_score))
+
+
 class Agent(BaseAgent):
-    ACTION_CLIP = 6.0
+    """KaiwuDRL-facing PPO agent wrapper."""
 
     def __init__(self, agent_type="player", device="cuda", logger=None, monitor=None):
         self.cur_model_name = "ActorCritic"
@@ -234,10 +264,6 @@ class Agent(BaseAgent):
             slope_range = rl_navigation_conf.get("slope_lin_vel_x", pre_maze_range)
             stairs_range = rl_navigation_conf.get("stairs_lin_vel_x", pre_maze_range)
             maze_range = rl_navigation_conf.get("maze_lin_vel_x", [0.45, 0.65])
-            fallback_range = rl_navigation_conf.get(
-                "fallback_lin_vel_x",
-                [float(rl_navigation_conf.get("suggested_speed_fallback", 0.68))] * 2,
-            )
             if len(pre_maze_range) == 2:
                 self.eval_pre_maze_command = torch.tensor(
                     [0.5 * (float(pre_maze_range[0]) + float(pre_maze_range[1])), 0.0, 0.0],
@@ -259,12 +285,6 @@ class Agent(BaseAgent):
             if len(maze_range) == 2:
                 self.eval_maze_command = torch.tensor(
                     [0.5 * (float(maze_range[0]) + float(maze_range[1])), 0.0, 0.0],
-                    device=self.device,
-                    dtype=torch.float32,
-                )
-            if len(fallback_range) == 2:
-                self.eval_fallback_command = torch.tensor(
-                    [0.5 * (float(fallback_range[0]) + float(fallback_range[1])), 0.0, 0.0],
                     device=self.device,
                     dtype=torch.float32,
                 )
@@ -337,15 +357,8 @@ class Agent(BaseAgent):
             and policy_obs.shape[-1] >= 304
         ):
             eval_policy_obs = policy_obs.clone()
-            goal_start = int(self.eval_rl_nav_conf.get("goal_start", 301))
-            mode = str(self.eval_rl_nav_conf.get("phase_maze_distance_mode", "euclidean")).lower()
-            if mode in ("longitudinal", "track_x", "x") and eval_policy_obs.shape[-1] >= goal_start + 1:
-                goal_x = torch.clamp(eval_policy_obs[:, goal_start], -2.0, 2.0) * 10.0
-                min_goal_x = float(self.eval_rl_nav_conf.get("phase_maze_goal_longitudinal_min", -1.0))
-                maze_phase = (goal_x < self.eval_phase_maze_goal_dist_gate) & (goal_x > min_goal_x)
-            else:
-                goal_distance = torch.clamp(eval_policy_obs[:, 303], 0.0, 1.0) * 20.0
-                maze_phase = goal_distance < self.eval_phase_maze_goal_dist_gate
+            goal_distance = torch.clamp(eval_policy_obs[:, 303], 0.0, 1.0) * 20.0
+            maze_phase = goal_distance < self.eval_phase_maze_goal_dist_gate
             command = self.eval_pre_maze_command.to(
                 device=policy_obs.device,
                 dtype=policy_obs.dtype,
@@ -368,17 +381,22 @@ class Agent(BaseAgent):
                             dtype=policy_obs.dtype,
                         ).expand(policy_obs.shape[0], -1)
                         command = torch.where((terrain_id == 2).unsqueeze(1), stairs_command, command)
-                    if self.eval_fallback_command is not None:
-                        fallback_command = self.eval_fallback_command.to(
-                            device=policy_obs.device,
-                            dtype=policy_obs.dtype,
-                        ).expand(policy_obs.shape[0], -1)
-                        command = torch.where((terrain_id == 3).unsqueeze(1), fallback_command, command)
             maze_command = self.eval_maze_command.to(
                 device=policy_obs.device,
                 dtype=policy_obs.dtype,
             ).expand(policy_obs.shape[0], -1)
             command = torch.where(maze_phase.unsqueeze(1), maze_command, command)
+            if bool(self.eval_rl_nav_conf.get("hard_terrain_speed_enabled", False)):
+                severity = _infer_hard_terrain_severity(eval_policy_obs, self.eval_rl_nav_conf)
+                if severity is not None:
+                    gate = (~maze_phase) & (
+                        severity > float(self.eval_rl_nav_conf.get("hard_terrain_speed_gate", 0.30))
+                    )
+                    drop = float(self.eval_rl_nav_conf.get("hard_terrain_speed_drop", 0.045))
+                    min_vx = float(self.eval_rl_nav_conf.get("hard_terrain_speed_min", 0.755))
+                    trimmed_vx = torch.clamp(command[:, 0] - drop * severity, min=min_vx)
+                    command = command.clone()
+                    command[:, 0] = torch.where(gate, trimmed_vx, command[:, 0])
             eval_policy_obs[:, 6:9] = command
             return eval_policy_obs.squeeze(0) if input_was_single_observation else eval_policy_obs
 
@@ -449,9 +467,11 @@ class Agent(BaseAgent):
         if policy_obs.dim() == 1:
             policy_obs = policy_obs.unsqueeze(0)
         with torch.no_grad():
-            obs = self._apply_eval_command_to_obs(obs)
-            actions = self.algorithm.actor_critic.act_inference(obs)
-            actions = self._clip_actions(actions)
+            eval_policy_obs = self._inject_eval_command_observation(policy_obs)
+            actions = self.algorithm.actor_critic.act_inference(eval_policy_obs)
+            # Keep the action batch dimension stable for the Isaac action manager.
+            if actions.dim() == 1:
+                actions = actions.unsqueeze(0)
             return [ActData(action=actions)]
 
     def learn(self, list_sample_data=None):
@@ -486,8 +506,7 @@ class Agent(BaseAgent):
                     hidden_state.detach().clone() for hidden_state in current_hidden_states
                 )
 
-            actions = self.algorithm.actor_critic.act(obs)
-            actions = self._clip_actions(actions)
+            actions = self.algorithm.actor_critic.act(policy_obs)
             values = self.algorithm.actor_critic.evaluate(critic_obs)
             log_probs = self.algorithm.actor_critic.get_actions_log_prob(actions)
             action_mean = self.algorithm.actor_critic.action_mean.detach()
