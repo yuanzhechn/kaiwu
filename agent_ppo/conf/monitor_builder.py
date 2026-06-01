@@ -96,6 +96,19 @@ def build_monitor():
             )
             .add_metric(metrics_name="reward_hard_terrain_power_cap", expr="avg(reward_hard_terrain_power_cap{})")
             .end_panel()
+        .add_panel(name="Hard Hip", name_en="reward_hard_hip", type="line")
+            .add_metric(metrics_name="reward_hard_front_hip_splay", expr="avg(reward_hard_front_hip_splay{})")
+            .add_metric(metrics_name="reward_hard_hip_symmetry", expr="avg(reward_hard_hip_symmetry{})")
+            .add_metric(metrics_name="reward_hard_all_hip_splay", expr="avg(reward_hard_all_hip_splay{})")
+            .end_panel()
+        .add_panel(name="Hard Drift", name_en="reward_hard_lateral", type="line")
+            .add_metric(metrics_name="reward_hard_lateral_drift", expr="avg(reward_hard_lateral_drift{})")
+            .add_metric(
+                metrics_name="reward_hard_roll_lateral_coupling",
+                expr="avg(reward_hard_roll_lateral_coupling{})",
+            )
+            .add_metric(metrics_name="reward_hard_roll_square", expr="avg(reward_hard_roll_square{})")
+            .end_panel()
         .end_group()
         .add_group(group_name="Posture", group_name_en="posture_quality")
         .add_panel(name="Flat Orient Pen", name_en="reward_flat_orientation", type="line")

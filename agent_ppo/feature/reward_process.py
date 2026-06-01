@@ -928,6 +928,55 @@ class RewardProcess(RewardProcessBase):
         power = torch.sum(torch.abs(asset.data.applied_torque * asset.data.joint_vel), dim=1)
         return gate * torch.clamp(power - power_threshold, min=0.0)
 
+    def _reward_hard_front_hip_splay(self, deadband: float = 0.025, **gate_kwargs):
+        """Strongly penalize front hip ab/adduction spread on hard terrain."""
+        gate, _, _, _, _ = self._hard_terrain_gate(**gate_kwargs)
+        asset = self._get_robot_asset()
+        front_hip_idx = [0, 3]
+        hip_dev = torch.abs(asset.data.joint_pos[:, front_hip_idx] - asset.data.default_joint_pos[:, front_hip_idx])
+        splay = torch.clamp(hip_dev - deadband, min=0.0)
+        return gate * torch.sum(torch.square(splay), dim=1)
+
+    def _reward_hard_hip_symmetry(self, deadband: float = 0.02, **gate_kwargs):
+        """Penalize left-right front hip imbalance that tilts the body on stairs."""
+        gate, _, _, _, _ = self._hard_terrain_gate(**gate_kwargs)
+        asset = self._get_robot_asset()
+        fl = asset.data.joint_pos[:, 0] - asset.data.default_joint_pos[:, 0]
+        fr = asset.data.joint_pos[:, 3] - asset.data.default_joint_pos[:, 3]
+        imbalance = torch.clamp(torch.abs(fl - fr) - deadband, min=0.0)
+        return gate * torch.square(imbalance)
+
+    def _reward_hard_lateral_drift(self, command_name: str = "base_velocity", **gate_kwargs):
+        """Penalize sideways drift on hard terrain to reduce downhill leaning."""
+        gate, _, _, _, _ = self._hard_terrain_gate(**gate_kwargs)
+        asset = self._get_robot_asset()
+        cmd_vy = self._tracking_command(command_name)[:, 1]
+        actual_vy = asset.data.root_lin_vel_b[:, 1]
+        return gate * torch.square(actual_vy - cmd_vy)
+
+    def _reward_hard_roll_lateral_coupling(self, command_name: str = "base_velocity", **gate_kwargs):
+        """Penalize roll together with lateral drift, the visible downhill lean mode."""
+        gate, roll_abs, _, _, _ = self._hard_terrain_pose_terms(**gate_kwargs)
+        asset = self._get_robot_asset()
+        cmd_vy = self._tracking_command(command_name)[:, 1]
+        lateral_error = torch.abs(asset.data.root_lin_vel_b[:, 1] - cmd_vy)
+        return gate * roll_abs * (1.0 + lateral_error)
+
+    def _reward_hard_all_hip_splay(self, deadband: float = 0.02, **gate_kwargs):
+        """Penalize all hip ab/adduction opening on hard terrain."""
+        gate, _, _, _, _ = self._hard_terrain_gate(**gate_kwargs)
+        asset = self._get_robot_asset()
+        hip_idx = [0, 3, 6, 9]
+        hip_dev = torch.abs(asset.data.joint_pos[:, hip_idx] - asset.data.default_joint_pos[:, hip_idx])
+        splay = torch.clamp(hip_dev - deadband, min=0.0)
+        return gate * torch.sum(torch.square(splay), dim=1)
+
+    def _reward_hard_roll_square(self, deadband: float = 0.015, **gate_kwargs):
+        """Quadratic hard-terrain roll penalty for persistent one-side leaning."""
+        gate, roll_abs, _, _, _ = self._hard_terrain_pose_terms(**gate_kwargs)
+        roll_excess = torch.clamp(roll_abs - deadband, min=0.0)
+        return gate * torch.square(roll_excess)
+
     def _reward_hard_terrain_score_balance(
         self,
         gate_threshold: float = 0.25,
