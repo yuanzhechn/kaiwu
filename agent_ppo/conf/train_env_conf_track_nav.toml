@@ -170,7 +170,7 @@ weight = -0.018
 weight = -0.020
 
 [rewards.undesired_contacts]
-weight = -0.62
+weight = -0.3
 [rewards.undesired_contacts.params]
 threshold = 1
 
@@ -217,7 +217,7 @@ cmd_threshold = 0.08
 still_speed_threshold = 0.12
 
 [rewards.feet_air_time]
-weight = 0.34
+weight = 0.28
 [rewards.feet_air_time.params]
 command_name = "base_velocity"
 threshold = 0.18

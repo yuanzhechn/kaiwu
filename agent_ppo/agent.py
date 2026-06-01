@@ -247,7 +247,6 @@ class Agent(BaseAgent):
         self.eval_slope_command = None
         self.eval_stairs_command = None
         self.eval_maze_command = None
-        self.eval_fallback_command = None
         self.eval_phase_maze_goal_dist_gate = 14.0
         self.eval_rl_nav_conf = {}
         if is_eval_mode and stage_config.task_type == "track":
@@ -443,9 +442,6 @@ class Agent(BaseAgent):
             num_mini_batches=stage_config.num_mini_batches,
             num_learning_epochs=stage_config.num_learning_epochs,
         )
-
-    def _clip_actions(self, actions):
-        return torch.clip(actions, -self.ACTION_CLIP, self.ACTION_CLIP)
 
     def exploit(self, list_obs_data):
         """Run deterministic policy inference for evaluation.

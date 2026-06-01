@@ -1037,9 +1037,8 @@ def _infer_maze_phase_mask_from_obs(obs, usr_conf):
 
     Track navigation appends goal features at obs[301:304]:
       local goal x/y normalized by 10m, and goal distance normalized by 20m.
-    A longitudinal gate is more stable for track mode because the final maze is
-    ordered after slope/stairs; pure Euclidean distance can switch too early on
-    wide turns or when the robot is diagonally close to the final goal.
+    The existing reward gate treats the final maze phase as goal_dist < 14m;
+    using the same threshold keeps command scheduling aligned with rewards.
     """
     if obs is None or not hasattr(obs, "shape") or obs.shape[-1] < 304:
         return None
@@ -1050,12 +1049,6 @@ def _infer_maze_phase_mask_from_obs(obs, usr_conf):
         return None
 
     goal_dist_gate = float(rl_nav_conf.get("phase_maze_goal_dist_gate", 14.0))
-    distance_mode = str(rl_nav_conf.get("phase_maze_distance_mode", "euclidean")).lower()
-    if distance_mode in ("longitudinal", "track_x", "x"):
-        goal_x = torch.clamp(obs[:, goal_start], -2.0, 2.0) * 10.0
-        min_goal_x = float(rl_nav_conf.get("phase_maze_goal_longitudinal_min", -1.0))
-        return (goal_x < goal_dist_gate) & (goal_x > min_goal_x)
-
     goal_dist = torch.clamp(obs[:, goal_start + 2], 0.0, 1.0) * 20.0
     return goal_dist < goal_dist_gate
 
@@ -1186,7 +1179,6 @@ def _build_phase_command_fallback(obs, maze_phase, usr_conf, dtype):
     slope_range = rl_nav_conf.get("slope_lin_vel_x", pre_range)
     stairs_range = rl_nav_conf.get("stairs_lin_vel_x", pre_range)
     maze_range = rl_nav_conf.get("maze_lin_vel_x", [0.45, 0.65])
-    fallback_vx = float(rl_nav_conf.get("suggested_speed_fallback", 0.68))
     terrain_phase_speed_enabled = bool(rl_nav_conf.get("terrain_phase_speed_enabled", False))
     pre_vx = _compute_uniform_range_midpoint(pre_range, 0.875)
     slope_vx = _compute_uniform_range_midpoint(slope_range, pre_vx)
@@ -1271,10 +1263,6 @@ def _apply_phase_conditioned_command(
     slope_range = rl_nav_conf.get("slope_lin_vel_x", pre_range)
     stairs_range = rl_nav_conf.get("stairs_lin_vel_x", pre_range)
     maze_range = rl_nav_conf.get("maze_lin_vel_x", [0.45, 0.65])
-    fallback_range = rl_nav_conf.get(
-        "fallback_lin_vel_x",
-        [float(rl_nav_conf.get("suggested_speed_fallback", 0.68))] * 2,
-    )
     terrain_phase_speed_enabled = bool(rl_nav_conf.get("terrain_phase_speed_enabled", False))
     hard_terrain_speed_enabled = bool(rl_nav_conf.get("hard_terrain_speed_enabled", False))
     terrain_id = _infer_pre_maze_terrain_type_from_obs(obs, usr_conf)
@@ -1345,7 +1333,6 @@ def _apply_phase_conditioned_command(
     stats = {
         "rl_phase_command_vx": command[:, 0].detach(),
         "rl_phase_maze_ratio": maze_phase.float().detach(),
-        "rl_phase_flat_ratio": ((terrain_id == 0) & (~maze_phase)).float().detach(),
         "rl_phase_slope_ratio": (terrain_id == 1).float().detach(),
         "rl_phase_stairs_ratio": (terrain_id == 2).float().detach(),
         "rl_hard_terrain_severity": hard_severity.detach(),
@@ -1603,4 +1590,3 @@ def collect_rollout_batch(
     storage_stats.update(_sample_runtime_physics_metrics(env, logger, critic_obs=critic_obs))
 
     return last_obs, critic_obs, storage_stats
-
